@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  addDoc, collection, deleteDoc, updateDoc, doc, getDoc, getDocs, onSnapshot, query, serverTimestamp, setDoc, Timestamp, where, writeBatch,
+  addDoc, arrayUnion, collection, deleteDoc, updateDoc, doc, getDoc, getDocs, onSnapshot, query, serverTimestamp, setDoc, Timestamp, where, writeBatch,
   type Query,
 } from 'firebase/firestore';
 import { deleteObject, getDownloadURL, ref, uploadBytes } from 'firebase/storage';
@@ -98,7 +98,10 @@ export async function ensureClientFolder(client: Pick<Client, 'id' | 'name'> & {
 export async function syncClientFolders(clients: (Pick<Client, 'id' | 'name'> & { status?: ClientStatus })[], existing: DriveItem[], uid: string, ownerName: string, folders: readonly string[] = FOLDERS) {
   const ids = new Set(existing.map((f) => f.id));
   const hasCat = (cid: string, f: string) => existing.some((x) => x.clientId === cid && x.ebinderFolder === f && x.type === 'folder');
-  for (const c of clients) {
+  for (const c0 of clients) {
+    const c = c0 as typeof c0 & { folderRemoved?: boolean; skipFolders?: string[] };
+    if (c.folderRemoved) continue; // deleted on purpose
+    const wanted = folders.filter((f) => !(c.skipFolders ?? []).includes(f));
     // Keep each client's folder under the folder for their current status.
     const top = existing.find((f) => f.id === clientFolderId(c.id));
     if (top) {
@@ -109,8 +112,8 @@ export async function syncClientFolders(clients: (Pick<Client, 'id' | 'name'> & 
         await moveFolder(top, dest).catch(() => {});
       }
     }
-    if (ids.has(clientFolderId(c.id)) && folders.every((f) => hasCat(c.id, f))) continue;
-    for (const f of folders) await ensureClientFolder(c, f, uid, ownerName);
+    if (ids.has(clientFolderId(c.id)) && wanted.every((f) => hasCat(c.id, f))) continue;
+    for (const f of wanted) await ensureClientFolder(c, f, uid, ownerName);
   }
 }
 
@@ -220,7 +223,9 @@ export async function importTree(
     let cur = parent;
     for (const seg of parts) cur = await childFolder(cur, seg);
     const file = e.file.type ? e.file : new File([e.file], base, { type: mimeOf(base) });
-    const problem = await uploadFile(file.name === base ? file : new File([file], base, { type: file.type }), cur, uid, ownerName, office);
+    let problem: string | null;
+    try { problem = await uploadFile(file.name === base ? file : new File([file], base, { type: file.type }), cur, uid, ownerName, office); }
+    catch (err) { problem = `Could not save (${(err as { code?: string }).code ?? (err as Error).message})`; }
     if (problem) result.skipped.push(`${e.path}: ${problem}`); else result.files++;
     onProgress?.(++done, entries.length);
   }
@@ -259,9 +264,10 @@ export async function uploadFile(file: File, parent: DriveItem | null, uid: stri
   });
   try {
     await uploadBytes(ref(storage, `drive/${docRef.id}`), file, { contentType: file.type });
-  } catch {
+  } catch (e) {
     await deleteDoc(docRef).catch(() => {});
-    return 'Upload failed. You may not have permission to add files here.';
+    const code = (e as { code?: string }).code ?? 'unknown';
+    return `Upload failed (${code}). ${code === 'storage/unauthorized' ? 'The storage rules refused this file.' : 'Check your connection and permissions.'}`;
   }
   if (toEbinder && parent?.clientId) {
     // Visible to office roles only until an admin shares it with staff from eBinders.
@@ -352,6 +358,14 @@ export async function deleteItem(item: DriveItem) {
     const batch = writeBatch(db);
     all.slice(i, i + MAX_BATCH).forEach((f) => batch.delete(doc(db, 'drive', f.id)));
     await batch.commit();
+  }
+  // Remember that a client's folder (or one of its eBinder folders) was removed on purpose, so opening the file
+  // manager does not recreate it.
+  for (const f of all) {
+    if (f.type !== 'folder' || !f.clientId) continue;
+    const ref0 = doc(db, 'clients', f.clientId);
+    if (f.id === clientFolderId(f.clientId)) await updateDoc(ref0, { folderRemoved: true }).catch(() => {});
+    else if (f.parentId === clientFolderId(f.clientId) && f.ebinderFolder) await updateDoc(ref0, { skipFolders: arrayUnion(f.ebinderFolder) }).catch(() => {});
   }
 }
 

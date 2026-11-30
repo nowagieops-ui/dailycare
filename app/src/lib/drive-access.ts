@@ -45,14 +45,14 @@ export function propagate(rootId: string, rootParentAccess: Access | null, nodes
 }
 
 export const ALLOWED_TYPES = [
-  'application/pdf', 'image/png', 'image/jpeg', 'text/plain', 'text/csv',
+  'application/pdf', 'image/png', 'image/jpeg', 'text/plain', 'text/csv', 'application/msword', 'application/vnd.ms-excel',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 ];
 export const MAX_BYTES = 25 * 1024 * 1024;
 
 export function checkUpload(type: string, size: number): string | null {
-  if (!ALLOWED_TYPES.includes(type)) return 'That file type isn\'t allowed. Use PDF, Word, Excel, PNG, JPEG, TXT or CSV.';
+  if (!ALLOWED_TYPES.includes(type)) return 'That file type isn\'t allowed. Use PDF, Word (.doc/.docx), Excel (.xls/.xlsx), PNG, JPEG, TXT or CSV.';
   if (size > MAX_BYTES) return 'That file is over 25 MB.';
   if (size === 0) return 'That file is empty.';
   return null;

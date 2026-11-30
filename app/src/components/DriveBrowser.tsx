@@ -94,6 +94,7 @@ export function DriveBrowser({ mode, uid, role, name = '', startFolderId }: Prop
   const [sharing, setSharing] = useState<DriveItem | null>(null);
   const [renaming, setRenaming] = useState<DriveItem | null>(null);
   const [renameTo, setRenameTo] = useState('');
+  const [report, setReport] = useState<string[]>([]);
   const [viewKeys, setViewKeys] = useState<string[]>([]);
   const [upKeys, setUpKeys] = useState<string[]>([]);
 
@@ -161,7 +162,8 @@ export function DriveBrowser({ mode, uid, role, name = '', startFolderId }: Prop
         // A picked folder's own name is part of its paths; a ZIP's top-level folders are kept as they are.
         const r = await importTree(entries, here, uid, name, office, (d, t) => setMsg(`Importing ${d} of ${t}…`));
         audit(profile, 'file', `Bulk import into ${where(here)}: ${r.files} files, ${r.folders} new folders${r.skipped.length ? `, ${r.skipped.length} skipped` : ''}`);
-        setMsg(`Imported ${r.files} file${r.files === 1 ? '' : 's'} and ${r.folders} new folder${r.folders === 1 ? '' : 's'}.${r.skipped.length ? ` Skipped ${r.skipped.length}: ${r.skipped.slice(0, 3).join('; ')}${r.skipped.length > 3 ? '…' : ''}` : ''}`);
+        setReport(r.skipped);
+        setMsg(`Imported ${r.files} file${r.files === 1 ? '' : 's'} and ${r.folders} new folder${r.folders === 1 ? '' : 's'}.${r.skipped.length ? ` ${r.skipped.length} could not be imported (listed below).` : ''}`);
       } catch {
         setMsg('Import failed. Check the ZIP and your permissions, then try again.');
       }
@@ -208,7 +210,10 @@ export function DriveBrowser({ mode, uid, role, name = '', startFolderId }: Prop
   async function remove(it: DriveItem) {
     const extra = it.type === 'folder' ? ' and everything inside it' : '';
     const linked = it.ebinderDocId && !it.fromEbinder ? ' Its eBinder document is deleted too.' : it.fromEbinder ? ' The eBinder copy stays.' : '';
-    if (await confirmAsk(`Delete "${it.name}"${extra}?${linked} This cannot be undone.`)) { await deleteItem(it); audit(profile, 'file', `Deleted ${it.type} "${it.name}"`); }
+    if (await confirmAsk(`Delete "${it.name}"${extra}?${linked} This cannot be undone.`)) {
+      try { await deleteItem(it); audit(profile, 'file', `Deleted ${it.type} "${it.name}"`); setMsg(`Deleted "${it.name}".`); }
+      catch (e) { setMsg(`Could not delete "${it.name}" (${(e as { code?: string }).code ?? 'error'}). Nothing was removed.`); }
+    }
   }
 
   const toggle = (set: (f: (c: string[]) => string[]) => void) => (v: string) =>
@@ -260,6 +265,14 @@ export function DriveBrowser({ mode, uid, role, name = '', startFolderId }: Prop
       )}
       <Muted>PDF, Word, Excel, PNG, JPEG, TXT or CSV, up to 25 MB each.</Muted>
       {msg ? <Text style={{ color: colors.inkSoft }}>{msg}</Text> : null}
+      {report.length > 0 && (
+        <Card>
+          <Text style={s.h2}>Not imported ({report.length})</Text>
+          {report.slice(0, 50).map((x, i) => <Text key={i} style={{ color: colors.red, fontSize: 12 }}>{x}</Text>)}
+          {report.length > 50 && <Muted>…and {report.length - 50} more.</Muted>}
+          <Btn label="Dismiss" tone="ghost" onPress={() => setReport([])} />
+        </Card>
+      )}
 
       {/* File list */}
       <Card style={{ padding: 0 }}>

@@ -84,6 +84,8 @@ export interface Client {
   nextReview?: string;
   status?: ClientStatus; // missing = active (clients created before statuses existed)
   serviceStart?: string; // YYYY-MM-DD the first service visit is planned for
+  folderRemoved?: boolean; // a super admin deleted this client's file-manager folder on purpose: don't recreate it
+  skipFolders?: string[]; // eBinder folders deleted from this client's file-manager folder on purpose
 }
 
 export interface AlertDoc {
