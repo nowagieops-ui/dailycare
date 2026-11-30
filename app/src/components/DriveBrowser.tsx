@@ -74,7 +74,13 @@ function Tree({ folders, trail, onGo }: { folders: DriveItem[]; trail: DriveItem
   );
 }
 
-const APP_BUILD = '2026-11-30-d';
+const APP_BUILD = '2026-11-30-e';
+
+/** Opens a ZIP and puts everything inside one folder named after the ZIP file (Tunde.zip -> Tunde). */
+async function wrapInZipFolder(zip: File) {
+  const folder = zip.name.replace(/\.zip$/i, '').trim() || 'Imported files';
+  return stripWrapper(await zipEntries(zip)).map((e) => ({ ...e, path: `${folder}/${e.path}` }));
+}
 
 /** A ZIP made by zipping a folder has that one folder wrapped around everything. Drop it so the contents land directly here. */
 function stripWrapper(entries: { path: string; file: File }[]) {
@@ -172,7 +178,7 @@ export function DriveBrowser({ mode, uid, role, name = '', startFolderId }: Prop
       try {
         setMsg('Reading files…');
         const entries = kind === 'zip'
-          ? stripWrapper(await zipEntries(files[0]))
+          ? await wrapInZipFolder(files[0])
           : files.map((f) => ({ path: (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name, file: f }));
         // A picked folder's own name is part of its paths; a ZIP's top-level folders are kept as they are.
         const r = await importTree(entries, here, uid, name, office, (d, t) => setMsg(`Importing ${d} of ${t}…`));
