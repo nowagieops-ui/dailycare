@@ -74,7 +74,7 @@ function Tree({ folders, trail, onGo }: { folders: DriveItem[]; trail: DriveItem
   );
 }
 
-const APP_BUILD = '2026-11-30-e';
+const APP_BUILD = '2026-11-30-f';
 
 /** Opens a ZIP and puts everything inside one folder named after the ZIP file (Tunde.zip -> Tunde). */
 async function wrapInZipFolder(zip: File) {
@@ -115,6 +115,7 @@ export function DriveBrowser({ mode, uid, role, name = '', startFolderId }: Prop
   const [report, setReport] = useState<string[]>([]);
   const [diag, setDiag] = useState('');
   const [picked, setPicked] = useState<string[]>([]);
+  const [pending, setPending] = useState<{ entries: { path: string; file: File }[]; conflicts: string[] } | null>(null);
   const [viewKeys, setViewKeys] = useState<string[]>([]);
   const [upKeys, setUpKeys] = useState<string[]>([]);
 
@@ -167,6 +168,37 @@ export function DriveBrowser({ mode, uid, role, name = '', startFolderId }: Prop
   }
 
   /** Bulk import from a ZIP or a whole folder (for moving documents over from the old system). */
+  async function runImport(entries: { path: string; file: File }[]) {
+    try {
+      const r = await importTree(entries, here, uid, name, office, (d, t) => setMsg(`Importing ${d} of ${t}…`));
+      audit(profile, 'file', `Bulk import into ${where(here)}: ${r.files} files, ${r.folders} new folders${r.skipped.length ? `, ${r.skipped.length} skipped` : ''}`);
+      setReport(r.skipped);
+      if (r.skipped.length) {
+        const t = await auth.currentUser?.getIdTokenResult(true).catch(() => null);
+        setDiag(`Signed in as ${profile?.email ?? '?'} · profile role: ${profile?.role ?? '?'} · login token role: ${String(t?.claims.role ?? 'none')} · active: ${String(t?.claims.active ?? 'none')} · app version: ${APP_BUILD}`);
+      }
+      setMsg(`Imported ${r.files} file${r.files === 1 ? '' : 's'} and ${r.folders} new folder${r.folders === 1 ? '' : 's'}.${r.skipped.length ? ` ${r.skipped.length} could not be imported (listed below).` : ''}`);
+    } catch {
+      setMsg('Import failed. Check your connection and permissions, then try again.');
+    }
+  }
+  /** Imports under a new name (Tunde -> Tunde (2)) instead of merging into the folder that is already there. */
+  function keepBoth() {
+    if (!pending) return;
+    const used = new Set(items.map((i) => i.name.toLowerCase()));
+    const renamed = new Map<string, string>();
+    for (const c of pending.conflicts) {
+      let n = 2;
+      while (used.has(`${c} (${n})`.toLowerCase())) n++;
+      renamed.set(c, `${c} (${n})`);
+    }
+    const entries = pending.entries.map((e) => {
+      const [top, ...rest] = e.path.split('/');
+      return renamed.has(top) && rest.length ? { ...e, path: [renamed.get(top)!, ...rest].join('/') } : e;
+    });
+    setPending(null);
+    runImport(entries);
+  }
   function importBulk(kind: 'zip' | 'folder') {
     const input = document.createElement('input');
     input.type = 'file';
@@ -180,15 +212,11 @@ export function DriveBrowser({ mode, uid, role, name = '', startFolderId }: Prop
         const entries = kind === 'zip'
           ? await wrapInZipFolder(files[0])
           : files.map((f) => ({ path: (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name, file: f }));
-        // A picked folder's own name is part of its paths; a ZIP's top-level folders are kept as they are.
-        const r = await importTree(entries, here, uid, name, office, (d, t) => setMsg(`Importing ${d} of ${t}…`));
-        audit(profile, 'file', `Bulk import into ${where(here)}: ${r.files} files, ${r.folders} new folders${r.skipped.length ? `, ${r.skipped.length} skipped` : ''}`);
-        setReport(r.skipped);
-        if (r.skipped.length) {
-          const t = await auth.currentUser?.getIdTokenResult(true).catch(() => null);
-          setDiag(`Signed in as ${profile?.email ?? '?'} · profile role: ${profile?.role ?? '?'} · login token role: ${String(t?.claims.role ?? 'none')} · active: ${String(t?.claims.active ?? 'none')} · app version: ${APP_BUILD}`);
-        }
-        setMsg(`Imported ${r.files} file${r.files === 1 ? '' : 's'} and ${r.folders} new folder${r.folders === 1 ? '' : 's'}.${r.skipped.length ? ` ${r.skipped.length} could not be imported (listed below).` : ''}`);
+        // If a folder with the same name is already here, ask before merging into it.
+        const tops = [...new Set(entries.filter((e) => e.path.includes('/')).map((e) => e.path.split('/')[0]))];
+        const taken = tops.filter((t) => items.some((i) => i.type === 'folder' && i.name.toLowerCase() === t.toLowerCase()));
+        if (taken.length) { setPending({ entries, conflicts: taken }); setMsg(''); return; }
+        await runImport(entries);
       } catch {
         setMsg('Import failed. Check the ZIP and your permissions, then try again.');
       }
@@ -297,6 +325,18 @@ export function DriveBrowser({ mode, uid, role, name = '', startFolderId }: Prop
           : <Muted>Uploading is available from the web dashboard.</Muted>)}
         {here?.clientId && office ? <Muted>Files added here also appear in this client's eBinder.</Muted> : null}
       </View>
+      {pending && (
+        <Card>
+          <Text style={s.h2}>{pending.conflicts.length === 1 ? `A folder called "${pending.conflicts[0]}" is already here` : `${pending.conflicts.length} folders with these names are already here`}</Text>
+          {pending.conflicts.length > 1 ? <Muted>{pending.conflicts.join(', ')}</Muted> : null}
+          <Muted>Merge adds the new files into the existing folder (files with the same name are kept as separate copies). Keep both imports into a new folder with a number added, such as "{pending.conflicts[0]} (2)".</Muted>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            <View style={{ flex: 1, minWidth: 140 }}><Btn label="Cancel" tone="ghost" onPress={() => setPending(null)} /></View>
+            <View style={{ flex: 1, minWidth: 140 }}><Btn label="Merge into it" tone="ghost" onPress={() => { const p = pending; setPending(null); runImport(p.entries); }} /></View>
+            <View style={{ flex: 1, minWidth: 140 }}><Btn label="Keep both" onPress={keepBoth} /></View>
+          </View>
+        </Card>
+      )}
       {mode === 'super' && picked.length > 0 && (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10, backgroundColor: colors.tint, borderRadius: 10, padding: 10 }}>
           <Text style={{ fontWeight: '700', color: colors.navy }}>{picked.length} selected</Text>
