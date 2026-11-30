@@ -3,7 +3,7 @@ import {
   addDoc, arrayUnion, collection, deleteDoc, updateDoc, doc, getDoc, getDocs, onSnapshot, query, serverTimestamp, setDoc, Timestamp, where, writeBatch,
   type Query,
 } from 'firebase/firestore';
-import { deleteObject, getDownloadURL, ref, uploadBytes } from 'firebase/storage';
+import { deleteObject, getDownloadURL, ref, uploadBytesResumable } from 'firebase/storage';
 import { db, storage } from './firebase';
 import { FOLDERS } from './ebinder';
 import { checkUpload, propagate, roleKey, type Access, type Share } from './drive-access';
@@ -249,7 +249,9 @@ export async function zipEntries(zip: File): Promise<{ path: string; file: File 
  * Creates the record first (rules check upload access), then uploads; rolls the record back on failure.
  * In a client's folder, office roles also get a matching eBinder document for that client.
  */
-export async function uploadFile(file: File, parent: DriveItem | null, uid: string, ownerName = '', office = false): Promise<string | null> {
+export async function uploadFile(file0: File, parent: DriveItem | null, uid: string, ownerName = '', office = false): Promise<string | null> {
+  const type = file0.type || mimeOf(file0.name) || 'application/octet-stream';
+  const file = file0.type ? file0 : new File([file0], file0.name, { type });
   const problem = checkUpload(file.type, file.size);
   if (problem) return problem;
   const { access, path } = await parentAccess(parent);
@@ -263,7 +265,8 @@ export async function uploadFile(file: File, parent: DriveItem | null, uid: stri
     ownShares: [], ...access, sharedRoot: false, size: file.size, contentType: file.type, createdAt: Timestamp.now(), ...link,
   });
   try {
-    await uploadBytes(ref(storage, `drive/${docRef.id}`), file, { contentType: file.type });
+    // Resumable, so very large files upload reliably.
+    await uploadBytesResumable(ref(storage, `drive/${docRef.id}`), file, { contentType: file.type });
   } catch (e) {
     await deleteDoc(docRef).catch(() => {});
     const code = (e as { code?: string }).code ?? 'unknown';

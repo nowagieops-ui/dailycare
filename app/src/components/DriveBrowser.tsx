@@ -263,7 +263,7 @@ export function DriveBrowser({ mode, uid, role, name = '', startFolderId }: Prop
           <Btn label="Create folder" disabled={!newName.trim()} onPress={async () => { await createFolder(newName, here, uid, name); audit(profile, 'file', `Created folder "${newName.trim()}" in ${where(here)}`); setNewName(''); setCreating(false); }} />
         </Card>
       )}
-      <Muted>PDF, Word, Excel, PNG, JPEG, TXT or CSV, up to 25 MB each.</Muted>
+      <Muted>Any file type, any size.</Muted>
       {msg ? <Text style={{ color: colors.inkSoft }}>{msg}</Text> : null}
       {report.length > 0 && (
         <Card>

@@ -51,9 +51,7 @@ export const ALLOWED_TYPES = [
 ];
 export const MAX_BYTES = 25 * 1024 * 1024;
 
-export function checkUpload(type: string, size: number): string | null {
-  if (!ALLOWED_TYPES.includes(type)) return 'That file type isn\'t allowed. Use PDF, Word (.doc/.docx), Excel (.xls/.xlsx), PNG, JPEG, TXT or CSV.';
-  if (size > MAX_BYTES) return 'That file is over 25 MB.';
-  if (size === 0) return 'That file is empty.';
+/** Any file type and size is accepted: this is internal business storage. */
+export function checkUpload(_type: string, _size: number): string | null {
   return null;
 }

@@ -26,10 +26,9 @@ function TaskCard({ t }: { t: AdminTask }) {
   const [err, setErr] = useState('');
   if (!profile) return null;
   async function addFile() {
-    const r = await DocumentPicker.getDocumentAsync({ type: ['application/pdf', 'image/*', 'text/plain', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'], copyToCacheDirectory: true });
+    const r = await DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true });
     if (r.canceled || !r.assets[0]) return;
     const a = r.assets[0];
-    if ((a.size ?? 0) > 25 * 1024 * 1024) return setErr('That file is over 25 MB.');
     setErr('');
     setFiles((f) => [...f, { name: a.name, type: a.mimeType ?? 'application/octet-stream', blob: a.file ?? (null as never) }]);
     if (!a.file) { const b = await (await fetch(a.uri)).blob(); setFiles((f) => f.map((x) => (x.name === a.name && !x.blob ? { ...x, blob: b } : x))); }

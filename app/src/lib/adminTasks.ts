@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { addDoc, arrayUnion, collection, doc, onSnapshot, query, serverTimestamp, Timestamp, updateDoc, where, type Query } from 'firebase/firestore';
-import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
+import { getDownloadURL, ref, uploadBytesResumable } from 'firebase/storage';
 import { audit } from './audit';
 import { db, storage } from './firebase';
 import type { UserProfile } from './types';
@@ -48,7 +48,7 @@ export async function submitTask(t: AdminTask, me: UserProfile, response: string
   const attachments: { name: string; path: string }[] = [];
   for (const f of files) {
     const path = `taskFiles/${t.id}/${Date.now()}_${f.name.replace(/[^\w.\- ]/g, '_')}`;
-    await uploadBytes(ref(storage, path), f.blob, { contentType: f.type });
+    await uploadBytesResumable(ref(storage, path), f.blob, { contentType: f.type || 'application/octet-stream' });
     attachments.push({ name: f.name, path });
   }
   await updateDoc(doc(db, 'adminTasks', t.id), { status: 'submitted', response: response.trim(), responseAt: Date.now(), attachments, history: arrayUnion({ at: Date.now(), by: me.name, text: 'Submitted' }) });
