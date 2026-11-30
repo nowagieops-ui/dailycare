@@ -3,6 +3,7 @@ import { Alert, Linking, Platform, Pressable, Text, TextInput, useWindowDimensio
 import { Ionicons } from '@expo/vector-icons';
 import { useStaff, useClients } from '../lib/admin-data';
 import { useAuth } from '../lib/auth';
+import { auth } from '../lib/firebase';
 import { audit } from '../lib/audit';
 import { clientFolderId, createFolder, deleteItem, fileUrl, myKeys, importTree, renameItem, saveShares, syncClientFolders, zipEntries, uploadFile, useAllFolders, useFolder } from '../lib/drive';
 import { useFolderTemplate } from '../lib/ebinder';
@@ -73,6 +74,8 @@ function Tree({ folders, trail, onGo }: { folders: DriveItem[]; trail: DriveItem
   );
 }
 
+const APP_BUILD = '2026-11-30-c';
+
 export function DriveBrowser({ mode, uid, role, name = '', startFolderId }: Props) {
   const { width } = useWindowDimensions();
   const wide = width >= 900 && mode === 'super';
@@ -95,6 +98,7 @@ export function DriveBrowser({ mode, uid, role, name = '', startFolderId }: Prop
   const [renaming, setRenaming] = useState<DriveItem | null>(null);
   const [renameTo, setRenameTo] = useState('');
   const [report, setReport] = useState<string[]>([]);
+  const [diag, setDiag] = useState('');
   const [viewKeys, setViewKeys] = useState<string[]>([]);
   const [upKeys, setUpKeys] = useState<string[]>([]);
 
@@ -163,6 +167,10 @@ export function DriveBrowser({ mode, uid, role, name = '', startFolderId }: Prop
         const r = await importTree(entries, here, uid, name, office, (d, t) => setMsg(`Importing ${d} of ${t}…`));
         audit(profile, 'file', `Bulk import into ${where(here)}: ${r.files} files, ${r.folders} new folders${r.skipped.length ? `, ${r.skipped.length} skipped` : ''}`);
         setReport(r.skipped);
+        if (r.skipped.length) {
+          const t = await auth.currentUser?.getIdTokenResult(true).catch(() => null);
+          setDiag(`Signed in as ${profile?.email ?? '?'} · profile role: ${profile?.role ?? '?'} · login token role: ${String(t?.claims.role ?? 'none')} · active: ${String(t?.claims.active ?? 'none')} · app version: ${APP_BUILD}`);
+        }
         setMsg(`Imported ${r.files} file${r.files === 1 ? '' : 's'} and ${r.folders} new folder${r.folders === 1 ? '' : 's'}.${r.skipped.length ? ` ${r.skipped.length} could not be imported (listed below).` : ''}`);
       } catch {
         setMsg('Import failed. Check the ZIP and your permissions, then try again.');
@@ -268,6 +276,7 @@ export function DriveBrowser({ mode, uid, role, name = '', startFolderId }: Prop
       {report.length > 0 && (
         <Card>
           <Text style={s.h2}>Not imported ({report.length})</Text>
+          {diag ? <Muted>{diag}</Muted> : null}
           {report.slice(0, 50).map((x, i) => <Text key={i} style={{ color: colors.red, fontSize: 12 }}>{x}</Text>)}
           {report.length > 50 && <Muted>…and {report.length - 50} more.</Muted>}
           <Btn label="Dismiss" tone="ghost" onPress={() => setReport([])} />
