@@ -74,7 +74,16 @@ function Tree({ folders, trail, onGo }: { folders: DriveItem[]; trail: DriveItem
   );
 }
 
-const APP_BUILD = '2026-11-30-c';
+const APP_BUILD = '2026-11-30-d';
+
+/** A ZIP made by zipping a folder has that one folder wrapped around everything. Drop it so the contents land directly here. */
+function stripWrapper(entries: { path: string; file: File }[]) {
+  const real = entries.filter((e) => !e.path.split('/').includes('__MACOSX'));
+  const firsts = new Set(real.map((e) => e.path.split('/')[0]));
+  if (firsts.size !== 1 || real.some((e) => e.path.split('/').length < 2)) return entries;
+  const root = [...firsts][0] + '/';
+  return entries.map((e) => (e.path.startsWith(root) ? { ...e, path: e.path.slice(root.length) } : e));
+}
 
 export function DriveBrowser({ mode, uid, role, name = '', startFolderId }: Props) {
   const { width } = useWindowDimensions();
@@ -99,6 +108,7 @@ export function DriveBrowser({ mode, uid, role, name = '', startFolderId }: Prop
   const [renameTo, setRenameTo] = useState('');
   const [report, setReport] = useState<string[]>([]);
   const [diag, setDiag] = useState('');
+  const [picked, setPicked] = useState<string[]>([]);
   const [viewKeys, setViewKeys] = useState<string[]>([]);
   const [upKeys, setUpKeys] = useState<string[]>([]);
 
@@ -128,6 +138,7 @@ export function DriveBrowser({ mode, uid, role, name = '', startFolderId }: Prop
   }, [byId, startFolderId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function goTo(f: DriveItem | null) {
+    setPicked([]);
     setFind(''); setSharing(null); setCreating(false);
     if (!f) return setTrail([]);
     setTrail([...f.path, f.id].map((id) => (id === f.id ? f : byId.get(id))).filter(Boolean) as DriveItem[]);
@@ -161,7 +172,7 @@ export function DriveBrowser({ mode, uid, role, name = '', startFolderId }: Prop
       try {
         setMsg('Reading files…');
         const entries = kind === 'zip'
-          ? await zipEntries(files[0])
+          ? stripWrapper(await zipEntries(files[0]))
           : files.map((f) => ({ path: (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name, file: f }));
         // A picked folder's own name is part of its paths; a ZIP's top-level folders are kept as they are.
         const r = await importTree(entries, here, uid, name, office, (d, t) => setMsg(`Importing ${d} of ${t}…`));
@@ -215,6 +226,21 @@ export function DriveBrowser({ mode, uid, role, name = '', startFolderId }: Prop
     } catch { setMsg('Could not rename. Check your connection and try again.'); }
     setRenaming(null);
   }
+  useEffect(() => setPicked([]), [here?.id]);
+  const togglePick = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+  async function removePicked() {
+    const list = shown.filter((i) => picked.includes(i.id));
+    if (list.length === 0) return;
+    if (!(await confirmAsk(`Delete ${list.length} selected item${list.length === 1 ? '' : 's'} and everything inside any folders? This cannot be undone.`))) return;
+    let done = 0; let failed = 0;
+    for (const it of list) {
+      setMsg(`Deleting ${done + 1} of ${list.length}…`);
+      try { await deleteItem(it); done++; } catch { failed++; }
+    }
+    audit(profile, 'file', `Deleted ${done} selected item${done === 1 ? '' : 's'} from ${where(here)}`);
+    setPicked([]);
+    setMsg(`Deleted ${done} item${done === 1 ? '' : 's'}.${failed ? ` ${failed} could not be deleted.` : ''}`);
+  }
   async function remove(it: DriveItem) {
     const extra = it.type === 'folder' ? ' and everything inside it' : '';
     const linked = it.ebinderDocId && !it.fromEbinder ? ' Its eBinder document is deleted too.' : it.fromEbinder ? ' The eBinder copy stays.' : '';
@@ -265,6 +291,13 @@ export function DriveBrowser({ mode, uid, role, name = '', startFolderId }: Prop
           : <Muted>Uploading is available from the web dashboard.</Muted>)}
         {here?.clientId && office ? <Muted>Files added here also appear in this client's eBinder.</Muted> : null}
       </View>
+      {mode === 'super' && picked.length > 0 && (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10, backgroundColor: colors.tint, borderRadius: 10, padding: 10 }}>
+          <Text style={{ fontWeight: '700', color: colors.navy }}>{picked.length} selected</Text>
+          <View style={{ minWidth: 150 }}><Btn label="Delete selected" tone="danger" onPress={removePicked} /></View>
+          <Pressable onPress={() => setPicked([])} accessibilityRole="button"><Text style={{ color: colors.primary, fontWeight: '700' }}>Clear</Text></Pressable>
+        </View>
+      )}
       {creating && (
         <Card>
           <Field label={`New folder in ${here?.name ?? 'All files'}`} value={newName} onChangeText={setNewName} />
@@ -286,7 +319,12 @@ export function DriveBrowser({ mode, uid, role, name = '', startFolderId }: Prop
       {/* File list */}
       <Card style={{ padding: 0 }}>
         <View>
-          <View style={{ flexDirection: 'row', padding: 12, backgroundColor: colors.bg }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', padding: 12, backgroundColor: colors.bg }}>
+            {mode === 'super' && (
+              <Pressable onPress={() => setPicked(picked.length === shown.length ? [] : shown.map((i) => i.id))} accessibilityRole="checkbox" accessibilityLabel="Select all" accessibilityState={{ checked: picked.length > 0 && picked.length === shown.length }} style={{ width: 30 }}>
+                <Ionicons name={picked.length > 0 && picked.length === shown.length ? 'checkbox' : picked.length > 0 ? 'remove-circle-outline' : 'square-outline'} size={20} color={colors.primary} />
+              </Pressable>
+            )}
             <Head flex={W[0]} t="Item name" />
             {showEb && <Head flex={W[1]} t="eBinder" />}
             {showSize && <Head flex={W[2]} t="Size" />}
@@ -300,7 +338,12 @@ export function DriveBrowser({ mode, uid, role, name = '', startFolderId }: Prop
             </View>
           )}
           {shown.map((it) => (
-            <View key={it.id} style={{ flexDirection: 'row', alignItems: 'center', padding: 12, borderTopWidth: 1, borderTopColor: colors.line }}>
+            <View key={it.id} style={{ flexDirection: 'row', alignItems: 'center', padding: 12, borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: picked.includes(it.id) ? colors.tint : 'transparent' }}>
+              {mode === 'super' && (
+                <Pressable onPress={() => togglePick(it.id)} accessibilityRole="checkbox" accessibilityLabel={`Select ${it.name}`} accessibilityState={{ checked: picked.includes(it.id) }} style={{ width: 30 }}>
+                  <Ionicons name={picked.includes(it.id) ? 'checkbox' : 'square-outline'} size={20} color={colors.primary} />
+                </Pressable>
+              )}
               <Pressable onPress={() => open(it)} accessibilityRole="button" style={{ flex: W[0], minWidth: 0, paddingRight: 8, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                 <Ionicons name={it.type === 'folder' ? 'folder' : 'document-text-outline'} size={22} color={it.type === 'folder' ? '#E8B93C' : colors.inkSoft} />
                 <View style={{ flex: 1, minWidth: 0 }}>
