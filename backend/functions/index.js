@@ -359,3 +359,26 @@ exports.overdueTasks = onSchedule({ schedule: '0 8 * * *', timeZone: TIMEZONE },
     if (due && due < now) await sendPush(db, [t.assigneeId], 'Task overdue', 'You have an overdue task.');
   }
 });
+
+// ---- Sign-in claims: let Storage rules know a person's role without a database lookup ----
+async function applyClaims(uid, u) {
+  const claims = { role: u.role, active: u.active === true };
+  await getAuth().setCustomUserClaims(uid, claims);
+  if (u.active !== true) await getAuth().revokeRefreshTokens(uid); // a deactivated person is signed out
+}
+/** Keeps each person's sign-in claims in step with their profile. */
+exports.syncClaims = onDocumentWritten('users/{id}', async (e) => {
+  const a = e.data?.after?.data();
+  if (!a) return;
+  const b = e.data?.before?.data();
+  if (b && b.role === a.role && b.active === a.active) return;
+  await applyClaims(e.params.id, a);
+});
+/** A signed-in person asks for their own claims to be refreshed (used once for accounts that existed before claims). */
+exports.refreshClaims = onCall(async (req) => {
+  if (!req.auth) throw new HttpsError('unauthenticated', 'Sign in first.');
+  const u = (await db.collection('users').doc(req.auth.uid).get()).data();
+  if (!u) throw new HttpsError('not-found', 'No profile.');
+  await getAuth().setCustomUserClaims(req.auth.uid, { role: u.role, active: u.active === true });
+  return { ok: true };
+});

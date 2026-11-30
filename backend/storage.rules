@@ -8,26 +8,28 @@ service firebase.storage {
         && firestore.exists(/databases/(default)/documents/users/$(request.auth.uid))
         && userDoc().active == true;
     }
-    function isSuper() { return active() && userDoc().role == 'super_admin'; }
+    // Sign-in claims (set by the server from the profile) let admins skip the database lookup entirely.
+    function claimRole() { return request.auth != null && request.auth.token.get('active', false) == true ? request.auth.token.get('role', '') : ''; }
+    function isSuper() { return claimRole() == 'super_admin' || (active() && userDoc().role == 'super_admin'); }
     function fileDoc(id) { return firestore.get(/databases/(default)/documents/drive/$(id)).data; }
     function inList(list) { return request.auth.uid in list || ('role:' + userDoc().role) in list; }
 
     // Files are stored under the Firestore document id (never the original filename).
     // Access is decided by that document, so one set of sharing rules governs both.
     match /drive/{fileId} {
-      allow read: if active() && (isSuper() || inList(fileDoc(fileId).viewers)
+      allow read: if isSuper() || active() && (inList(fileDoc(fileId).viewers)
         || (isAdminUser() && fileDoc(fileId).get('linked', false) == true)); // client-folder files back eBinder documents
 
       // Any file type and any size: this is internal business storage, so only who may upload is checked.
-      allow create, update: if active()
-        && (isSuper() || (fileDoc(fileId).ownerId == request.auth.uid && inList(fileDoc(fileId).uploaders)));
+      allow create, update: if isSuper() || (active()
+        && ( (fileDoc(fileId).ownerId == request.auth.uid && inList(fileDoc(fileId).uploaders))));
 
       allow delete: if isSuper();
     }
 
     // eBinder PDFs: path is ebinder/<docId>/v<version>.pdf; access follows the Firestore document's audience.
     function eDoc(id) { return firestore.get(/databases/(default)/documents/ebinderDocs/$(id)).data; }
-    function isAdminUser() { return active() && userDoc().role in ['admin', 'super_admin', 'case_manager']; }
+    function isAdminUser() { return claimRole() in ['admin', 'super_admin', 'case_manager'] || (active() && userDoc().role in ['admin', 'super_admin', 'case_manager']); }
     match /ebinder/{docId}/{file} {
       allow read: if isAdminUser() || (active() && (eDoc(docId).audience == 'all_staff'
         || (eDoc(docId).audience == 'assigned' && request.auth.uid in eDoc(docId).assignedTo)));
@@ -40,7 +42,7 @@ service firebase.storage {
     // the people on the task and super admins read it.
     function taskDoc(id) { return firestore.get(/databases/(default)/documents/adminTasks/$(id)).data; }
     match /taskFiles/{taskId}/{file} {
-      allow read: if active() && (isSuper() || request.auth.uid in taskDoc(taskId).participants);
+      allow read: if isSuper() || (active() && request.auth.uid in taskDoc(taskId).participants);
       allow create: if active() && request.auth.uid == taskDoc(taskId).assigneeId;
       allow update, delete: if false;
     }

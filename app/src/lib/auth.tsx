@@ -2,7 +2,8 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { browserLocalPersistence, browserSessionPersistence, onAuthStateChanged, setPersistence, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { Platform } from 'react-native';
 import { doc, onSnapshot } from 'firebase/firestore';
-import { auth, db } from './firebase';
+import { httpsCallable } from 'firebase/functions';
+import { auth, db, functions } from './firebase';
 import { registerForPush } from './push';
 import type { UserProfile } from './types';
 
@@ -41,6 +42,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         (snap) => {
           const data = snap.data();
           setProfile(data && data.active !== false ? ({ ...data, uid: user.uid } as UserProfile) : null);
+          // Make sure the sign-in token carries the current role so file uploads work without a database lookup.
+          if (data && data.active !== false) {
+            user.getIdTokenResult().then(async (t) => {
+              if (t.claims.role !== data.role || t.claims.active !== (data.active === true)) {
+                await httpsCallable(functions, 'refreshClaims')();
+                await user.getIdToken(true);
+              }
+            }).catch(() => {});
+          }
           setLoading(false);
         },
         () => {
