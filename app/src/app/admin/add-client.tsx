@@ -6,7 +6,8 @@ import { DateField } from '../../components/DateTimeFields';
 import { useAuth } from '../../lib/auth';
 import { audit } from '../../lib/audit';
 import { ALL_STATUSES, STATUS_LABEL } from '../../lib/clientStatus';
-import { ensureClientFolder } from '../../lib/drive';
+import { createClientBinder } from '../../lib/drive';
+import { useFolderTemplateFull } from '../../lib/ebinder';
 import { db } from '../../lib/firebase';
 import { feetToM } from '../../lib/geo';
 import { SERVICE_LINES, type ClientStatus } from '../../lib/types';
@@ -14,6 +15,7 @@ import { Btn, Card, Chips, Field, Muted, s, Screen } from '../../lib/ui';
 
 export default function AddClient() {
   const { profile } = useAuth();
+  const template = useFolderTemplateFull();
   const [name, setName] = useState('');
   const [dob, setDob] = useState('');
   const [contactName, setContactName] = useState('');
@@ -39,8 +41,8 @@ export default function AddClient() {
       ...(dob ? { dob } : {}), contactName: contactName.trim(), contactPhone: contactPhone.trim(),
       defaultTasks: tasks.split(/[;\n]/).map((t) => t.trim()).filter(Boolean),
     });
-    // The client's folder goes straight into the matching status folder under Clients.
-    if (profile) await ensureClientFolder({ id: ref.id, name: name.trim(), status: st, folderId: `c_${ref.id}` }, '', profile.uid, profile.name).catch(() => {});
+    // The client's folder goes straight into the matching status folder, with the same eBinder folders every client has.
+    if (profile) await createClientBinder({ id: ref.id, name: name.trim(), status: st, folderId: `c_${ref.id}` }, template, profile.uid, profile.name).catch(() => {});
     audit(profile, 'client', `Created client ${name.trim()} (${STATUS_LABEL[st]})`);
     setName(''); setDob(''); setContactName(''); setContactPhone(''); setAddress(''); setLoc(null); setLines([]); setTasks(''); setMsg(`Client added to ${STATUS_LABEL[st]}.`);
   }

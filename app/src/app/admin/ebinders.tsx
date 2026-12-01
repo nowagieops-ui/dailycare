@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import { useStaff } from '../../lib/admin-data';
 import { useAuth } from '../../lib/auth';
 import { useClients } from '../../lib/admin-data';
-import { discoverCategories, ensureClientFolder, renameCategoryEverywhere, useClientFolders } from '../../lib/drive';
+import { createClientBinder, discoverStructure, ensureClientFolder, renameCategoryEverywhere, useClientFolders } from '../../lib/drive';
 import { audienceLabel, saveFolderTemplate, useAdminDocs, useFolderTemplate, useSignatures, type EDoc } from '../../lib/ebinder';
 import { colors } from '../../lib/theme';
 import { Btn, Card, Chips, Field, fmtDay, Muted, Screen, s, Tag } from '../../lib/ui';
@@ -56,15 +56,15 @@ export default function EBinders() {
     setTplMsg(`"${n}" added to all ${clients.length} clients. New clients get it automatically.`);
   }
   const { clientFolders } = useClientFolders(true);
-  const [found, setFound] = useState<{ name: string; count: number }[] | null>(null);
+  const [found, setFound] = useState<{ name: string; count: number; shape: { years: boolean; months: boolean } }[] | null>(null);
   async function findFolders() {
     setTplMsg('Looking through client folders…');
-    setFound(await discoverCategories(clientFolders.map((x) => x.folder.id)));
+    setFound(await discoverStructure(clientFolders.map((x) => x.folder.id)));
     setTplMsg('');
   }
   async function useFound() {
     if (!found) return;
-    await saveFolderTemplate(found.map((x) => x.name));
+    await saveFolderTemplate(found.map((x) => x.name), Object.fromEntries(found.map((x) => [x.name, x.shape])));
     setTplMsg(`The folder list now matches the ${found.length} folders found in your client folders.`);
     setFound(null);
   }
@@ -126,7 +126,7 @@ export default function EBinders() {
             {found && (
               <>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                  {found.map((x) => <Tag key={x.name} text={`${x.name} (${x.count})`} tone="neutral" />)}
+                  {found.map((x) => <Tag key={x.name} text={`${x.name} (${x.count})${x.shape.months ? ' · by year and month' : x.shape.years ? ' · by year' : ''}`} tone="neutral" />)}
                 </View>
                 <View style={{ width: 280 }}><Btn label={`Use these ${found.length} as the list`} onPress={useFound} /></View>
               </>

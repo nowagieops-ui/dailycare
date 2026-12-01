@@ -7,17 +7,23 @@ import { db, storage } from './firebase';
 import type { UserProfile } from './types';
 
 export const FOLDERS = ['Care Plans', 'HR & Personnel', 'Waiver & Medicaid', 'Policies'] as const;
-/** The folders every client gets. Admins edit this list (settings/folderTemplate); FOLDERS is only the starting default. */
-export function useFolderTemplate(): string[] {
-  const [list, setList] = useState<string[]>([...FOLDERS]);
+/** How a client folder category is kept: directly, by year, or by year and month (Connecteam Notes / 2026 / 12.December). */
+export type CategoryShape = { years: boolean; months: boolean };
+export interface FolderTemplate { folders: string[]; structure: Record<string, CategoryShape> }
+
+/** The folders every client gets, and how each is organised. Admins edit it (settings/folderTemplate). */
+export function useFolderTemplateFull(): FolderTemplate {
+  const [t, setT] = useState<FolderTemplate>({ folders: [...FOLDERS], structure: {} });
   useEffect(() => onSnapshot(doc(db, 'settings', 'folderTemplate'), (x) => {
-    const f = x.data()?.folders;
-    setList(Array.isArray(f) ? (f as string[]) : [...FOLDERS]);
+    const d = x.data();
+    setT({ folders: Array.isArray(d?.folders) ? (d!.folders as string[]) : [...FOLDERS], structure: (d?.structure as FolderTemplate['structure']) ?? {} });
   }, () => {}), []);
-  return list;
+  return t;
 }
-export async function saveFolderTemplate(folders: string[]) {
-  await setDoc(doc(db, 'settings', 'folderTemplate'), { folders });
+export const useFolderTemplate = (): string[] => useFolderTemplateFull().folders;
+export async function saveFolderTemplate(folders: string[], structure?: FolderTemplate['structure']) {
+  const keep = structure ? Object.fromEntries(Object.entries(structure).filter(([k]) => folders.includes(k))) : undefined;
+  await setDoc(doc(db, 'settings', 'folderTemplate'), { folders, ...(keep ? { structure: keep } : {}) }, { merge: !structure });
 }
 export type Folder = string; // the four standard folders, plus any subfolder made in a client's file-manager folder
 export type Audience = 'all_staff' | 'assigned' | 'admin';

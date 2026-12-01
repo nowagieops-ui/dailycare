@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { doc, updateDoc } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, updateDoc } from 'firebase/firestore';
 import { AddressPicker } from '../../components/AddressPicker';
 import { ClientBinder } from '../../components/ClientBinder';
 import { DateField, TimeField } from '../../components/DateTimeFields';
 import { useClients, useShiftsBetween } from '../../lib/admin-data';
 import { useAuth } from '../../lib/auth';
-import { clientFolderId, moveClientToStatus } from '../../lib/drive';
+import { clientFolderId, deleteItem, moveClientToStatus } from '../../lib/drive';
 import { audienceLabel, useAdminDocs, useFolderTemplate } from '../../lib/ebinder';
 import { audit } from '../../lib/audit';
 import { ALL_STATUSES, earnedStatus, STATUS_LABEL, STATUS_TONE, statusOf } from '../../lib/clientStatus';
@@ -53,6 +53,17 @@ export default function ClientDetail() {
   const addrChanged = !!c && eAddr.trim() !== c.address.trim();
   const feetN = Number(eFeet);
   const editOk = eName.trim() && eAddr.trim() && feetN >= 10 && feetN <= 1000 && (!addrChanged || eLoc !== null);
+  async function deleteClient() {
+    const ok = typeof window !== 'undefined' && window.confirm(`Delete ${c!.name}? Their record and their whole folder in the file manager, with every file in it, are removed. This cannot be undone.`);
+    if (!ok) return;
+    try {
+      const f = await getDoc(doc(db, 'drive', clientFolderId(c!.id)));
+      if (f.exists()) await deleteItem({ ...(f.data() as Record<string, unknown>), id: f.id } as never);
+      await deleteDoc(doc(db, 'clients', c!.id));
+      audit(profile, 'client', `Deleted client ${c!.name}`);
+      router.replace('/admin/clients' as never);
+    } catch { setMsg('Could not delete this client.'); }
+  }
   async function saveEdit() {
     await updateDoc(doc(db, 'clients', c!.id), {
       name: eName.trim(), contactName: eContact.trim(), contactPhone: ePhone.trim(), address: eAddr.trim(), radiusM: feetToM(feetN),
@@ -90,6 +101,7 @@ export default function ClientDetail() {
         </View>
         <Tag text={st.text} tone={st.tone} />
         <View style={{ minWidth: 130 }}><Btn label={editing ? 'Cancel' : 'Edit details'} tone="ghost" onPress={() => (editing ? setEditing(false) : startEdit())} /></View>
+        {profile?.role === 'super_admin' && <View style={{ minWidth: 130 }}><Btn label="Delete client" tone="danger" onPress={deleteClient} /></View>}
       </Card>
       {c.needsProfile && (
         <Card style={{ borderColor: colors.amber }}>

@@ -3,11 +3,12 @@ import { Alert, Linking, Platform, Pressable, Text, TextInput, useWindowDimensio
 import { Ionicons } from '@expo/vector-icons';
 import { useStaff, useClients } from '../lib/admin-data';
 import { useAuth } from '../lib/auth';
-import { auth } from '../lib/firebase';
+import { doc, updateDoc } from 'firebase/firestore';
+import { auth, db } from '../lib/firebase';
 import { openFile } from '../lib/viewer';
 import { audit } from '../lib/audit';
-import { clientFolderId, createFolder, deleteItem, fileUrl, myKeys, importTree, renameItem, saveShares, syncClientFolders, zipEntries, uploadFile, useAllFolders, useFolder } from '../lib/drive';
-import { useFolderTemplate } from '../lib/ebinder';
+import { clientFolderId, createFolder, ROOT_ID, ROOT_NAME, deleteItem, mergeFolders, fileUrl, myKeys, importTree, renameItem, saveShares, syncClientFolders, zipEntries, uploadFile, useAllFolders, useFolder } from '../lib/drive';
+import { useFolderTemplateFull } from '../lib/ebinder';
 import { roleKey, type Share } from '../lib/drive-access';
 import { colors, radius } from '../lib/theme';
 import type { DriveItem, Role } from '../lib/types';
@@ -127,15 +128,21 @@ export function DriveBrowser({ mode, uid, role, name = '', startFolderId }: Prop
   const byId = useMemo(() => new Map(allFolders.map((f) => [f.id, f])), [allFolders]);
 
   // Every client gets a folder (with the eBinder subfolders) so documents can be filed straight away.
-  const template = useFolderTemplate();
+  const templateFull = useFolderTemplateFull();
+  const template = templateFull;
+  // The top folder was called Individuals; the agency calls them Clients.
+  useEffect(() => {
+    const r = allFolders.find((f) => f.id === ROOT_ID);
+    if (mode === 'super' && r && r.name !== ROOT_NAME) updateDoc(doc(db, 'drive', ROOT_ID), { name: ROOT_NAME }).catch(() => {});
+  }, [allFolders.length, mode]); // eslint-disable-line react-hooks/exhaustive-deps
   const synced = useRef('');
   useEffect(() => {
     if (mode !== 'super' || !loaded || clients.length === 0) return;
-    const key = `${clients.map((c) => c.status ?? "a").join("")}:${clients.length}:${allFolders.length}:${template.join('|')}`;
+    const key = `${clients.map((c) => c.status ?? "a").join("")}:${clients.length}:${allFolders.length}:${template.folders.join('|')}`;
     if (synced.current === key) return;
     synced.current = key;
     syncClientFolders(clients, allFolders, uid, name, template).catch(() => {});
-  }, [mode, loaded, clients.length, allFolders.length, template.join('|')]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mode, loaded, clients.length, allFolders.length, template.folders.join('|')]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Open at a requested folder (e.g. from a client's eBinder tab).
   const opened = useRef(false);
@@ -229,7 +236,7 @@ export function DriveBrowser({ mode, uid, role, name = '', startFolderId }: Prop
     if (item.type === 'folder') { setFind(''); return setTrail((t) => [...t, item]); }
     try {
       await openFile(item.name, await fileUrl(item));
-    } catch { setMsg('Could not open that file.'); }
+    } catch (e) { setMsg(`Could not open that file. ${(e as Error).message ?? ''}`.trim()); }
   }
 
   function startShare(item: DriveItem) {
@@ -273,6 +280,17 @@ export function DriveBrowser({ mode, uid, role, name = '', startFolderId }: Prop
     audit(profile, 'file', `Deleted ${done} selected item${done === 1 ? '' : 's'} from ${where(here)}`);
     setPicked([]);
     setMsg(`Deleted ${done} item${done === 1 ? '' : 's'}.${failed ? ` ${failed} could not be deleted.` : ''}`);
+  }
+  async function mergePicked() {
+    const list = shown.filter((i) => picked.includes(i.id) && i.type === 'folder');
+    if (list.length < 2) return setMsg('Tick two or more folders to merge them.');
+    const [target, ...rest] = list;
+    if (!(await confirmAsk(`Merge ${rest.length + 1} folders into "${target.name}"? Their contents are combined, and folders with the same name inside are merged too. The other folders are removed once empty.`))) return;
+    try {
+      await mergeFolders(target, rest, (n) => setMsg(`Merged ${n} of ${rest.length}…`));
+      audit(profile, 'file', `Merged ${rest.length + 1} folders into "${target.name}" in ${where(here)}`);
+      setPicked([]); setMsg(`Merged into "${target.name}".`);
+    } catch (e) { setMsg(`Could not merge (${(e as { code?: string }).code ?? 'error'}). Some items may already have moved.`); }
   }
   async function remove(it: DriveItem) {
     const extra = it.type === 'folder' ? ' and everything inside it' : '';
@@ -339,6 +357,7 @@ export function DriveBrowser({ mode, uid, role, name = '', startFolderId }: Prop
       {mode === 'super' && picked.length > 0 && (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10, backgroundColor: colors.tint, borderRadius: 10, padding: 10 }}>
           <Text style={{ fontWeight: '700', color: colors.navy }}>{picked.length} selected</Text>
+          {picked.length > 1 && <View style={{ minWidth: 170 }}><Btn label="Merge folders" tone="ghost" onPress={mergePicked} /></View>}
           <View style={{ minWidth: 150 }}><Btn label="Delete selected" tone="danger" onPress={removePicked} /></View>
           <Pressable onPress={() => setPicked([])} accessibilityRole="button"><Text style={{ color: colors.primary, fontWeight: '700' }}>Clear</Text></Pressable>
         </View>

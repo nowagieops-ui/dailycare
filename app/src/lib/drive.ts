@@ -9,6 +9,7 @@ import { FOLDERS } from './ebinder';
 import { checkUpload, propagate, roleKey, type Access, type Share } from './drive-access';
 import { folderStatus, STATUS_FOLDER, statusOf } from './clientStatus';
 import type { Client, ClientStatus, DriveItem, Role } from './types';
+import type { CategoryShape } from './ebinder';
 
 const col = () => collection(db, 'drive');
 const MAX_BATCH = 450;
@@ -177,7 +178,8 @@ export async function reconcileClients(folders: { folder: DriveItem; status: Cli
 }
 
 /** Makes sure each client made in the app has a folder with the standard eBinder subfolders. Safe to run repeatedly. */
-export async function syncClientFolders(clients: (Pick<Client, 'id' | 'name' | 'folderId'> & { status?: ClientStatus; fromFolder?: boolean })[], existing: DriveItem[], uid: string, ownerName: string, folders: readonly string[] = FOLDERS) {
+export async function syncClientFolders(clients: (Pick<Client, 'id' | 'name' | 'folderId'> & { status?: ClientStatus; fromFolder?: boolean })[], existing: DriveItem[], uid: string, ownerName: string, template: { folders: string[]; structure: Record<string, CategoryShape> } = { folders: [...FOLDERS], structure: {} }) {
+  const folders = template.folders;
   await ensureRoot(uid, ownerName);
   const hasCat = (cid: string, f: string) => existing.some((x) => x.clientId === cid && x.ebinderFolder === f && x.type === 'folder');
   for (const c0 of clients) {
@@ -185,7 +187,7 @@ export async function syncClientFolders(clients: (Pick<Client, 'id' | 'name' | '
     if (c.folderRemoved || c.fromFolder) continue; // folders that came from the file manager keep exactly what they have
     const wanted = folders.filter((f) => !(c.skipFolders ?? []).includes(f));
     if (existing.some((f) => f.id === (c.folderId ?? `c_${c.id}`)) && wanted.every((f) => hasCat(c.id, f))) continue;
-    for (const f of wanted) await ensureClientFolder(c, f, uid, ownerName);
+    for (const f of wanted) await createCategoryFor(c, f, template.structure[f], uid, ownerName);
   }
 }
 
@@ -507,4 +509,81 @@ export async function discoverCategories(clientFolderIds: string[]): Promise<{ n
     for (const d of snap.docs) { const n = String(d.data().name).trim(); counts.set(n, (counts.get(n) ?? 0) + 1); }
   }
   return [...counts.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
+/**
+ * Creates a category folder inside a client's folder the way the agency keeps it: for categories kept by year there is a
+ * folder for the current year, and for those kept by month, only the current month inside it (so a client created in
+ * December gets 2026 / 12.December).
+ */
+export async function createCategoryFor(client: Pick<Client, 'id' | 'name' | 'folderId'> & { status?: ClientStatus }, category: string, shape: CategoryShape | undefined, uid: string, ownerName: string, date = new Date()) {
+  const cat = await ensureClientFolder(client, category, uid, ownerName);
+  if (!shape?.years) return cat;
+  const kids = await getDocs(query(col(), where('parentId', '==', cat.id), where('type', '==', 'folder')));
+  const yName = String(date.getFullYear());
+  const yHit = kids.docs.find((d) => String(d.data().name).trim() === yName);
+  const year: DriveItem = yHit ? { ...(yHit.data() as DriveItem), id: yHit.id } : await createFolder(yName, cat, uid, ownerName);
+  if (!shape.months) return year;
+  const m = date.getMonth() + 1;
+  const subs = await getDocs(query(col(), where('parentId', '==', year.id), where('type', '==', 'folder')));
+  if (subs.docs.some((d) => monthNo(String(d.data().name)) === m)) return year;
+  return createFolder(`${m}.${MONTHS[m - 1]}`, year, uid, ownerName);
+}
+
+/** A new client's whole binder: every category in the template, in the agency's year and month format. */
+export async function createClientBinder(client: Pick<Client, 'id' | 'name' | 'folderId'> & { status?: ClientStatus }, template: { folders: string[]; structure: Record<string, CategoryShape> }, uid: string, ownerName: string) {
+  await ensureClientFolder(client, '', uid, ownerName);
+  for (const f of template.folders) await createCategoryFor(client, f, template.structure[f], uid, ownerName);
+}
+
+/** The folder names found inside client folders, how many clients have each, and whether each is kept by year and month. */
+export async function discoverStructure(clientFolderIds: string[]): Promise<{ name: string; count: number; shape: CategoryShape }[]> {
+  const cats = new Map<string, DriveItem[]>();
+  for (let i = 0; i < clientFolderIds.length; i += 30) {
+    const snap = await getDocs(query(col(), where('parentId', 'in', clientFolderIds.slice(i, i + 30)), where('type', '==', 'folder'), where('linked', '==', true)));
+    for (const d of snap.docs) { const n = String(d.data().name).trim(); cats.set(n, [...(cats.get(n) ?? []), { ...(d.data() as DriveItem), id: d.id }]); }
+  }
+  const out: { name: string; count: number; shape: CategoryShape }[] = [];
+  for (const [name, list] of cats) {
+    // Look at up to 30 of this category's folders: do they hold year folders, and do those hold month folders?
+    const ids = list.slice(0, 30).map((x) => x.id);
+    const kids = await getDocs(query(col(), where('parentId', 'in', ids), where('type', '==', 'folder'), where('linked', '==', true)));
+    const years = kids.docs.filter((d) => isYear(String(d.data().name)));
+    let months = false;
+    if (years.length) {
+      const yIds = years.slice(0, 30).map((d) => d.id);
+      const subs = await getDocs(query(col(), where('parentId', 'in', yIds), where('type', '==', 'folder'), where('linked', '==', true)));
+      months = subs.docs.some((d) => monthNo(String(d.data().name)) > 0);
+    }
+    out.push({ name, count: list.length, shape: { years: years.length > 0, months } });
+  }
+  return out.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
+/** Moves one file or folder under another folder (access follows the new parent). */
+export async function moveItem(item: DriveItem, dest: DriveItem) {
+  if (item.type === 'folder') return moveFolder(item, dest);
+  await updateDoc(doc(db, 'drive', item.id), { parentId: dest.id, path: [...dest.path, dest.id], viewers: dest.viewers, uploaders: dest.uploaders });
+}
+
+async function mergeInto(target: DriveItem, source: DriveItem) {
+  const kids = await getDocs(query(col(), where('parentId', '==', source.id)));
+  const tFolders = await getDocs(query(col(), where('parentId', '==', target.id), where('type', '==', 'folder')));
+  for (const k of kids.docs) {
+    const item = { ...(k.data() as DriveItem), id: k.id };
+    if (item.type === 'folder') {
+      const same = tFolders.docs.find((d) => String(d.data().name).trim().toLowerCase() === item.name.trim().toLowerCase());
+      if (same) { await mergeInto({ ...(same.data() as DriveItem), id: same.id }, item); continue; }
+    }
+    await moveItem(item, target);
+  }
+  await deleteDoc(doc(db, 'drive', source.id));
+  const c = await getDoc(doc(db, 'clients', source.id)).catch(() => null);
+  if (c?.exists() && c.data().fromFolder) await deleteDoc(doc(db, 'clients', source.id)).catch(() => {});
+}
+
+/** Combines duplicate folders into the first one: their contents are moved in, and folders with the same name inside are merged too. */
+export async function mergeFolders(target: DriveItem, sources: DriveItem[], onProgress?: (n: number) => void) {
+  let n = 0;
+  for (const s of sources) { await mergeInto(target, s); onProgress?.(++n); }
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { colors } from '../lib/theme';
-import { downloadAs, onView, type ViewRequest } from '../lib/viewer';
+import { downloadAs, googleViewerUrl, officeViewerUrl, onView, type ViewRequest } from '../lib/viewer';
 import { Btn, Muted } from '../lib/ui';
 
 type Sheet = { name: string; rows: string[][] };
@@ -41,7 +41,7 @@ export function FileViewerHost() {
       try {
         const ext = req.name.split('.').pop()?.toLowerCase();
         const res = await fetch(req.url);
-        if (!res.ok) throw new Error('fetch');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         if (ext === 'csv') {
           const rows = parseCsv(await res.text());
           if (live) setSheets([{ name: 'Sheet 1', rows }]);
@@ -54,8 +54,8 @@ export function FileViewerHost() {
           const r = await mammoth.convertToHtml({ arrayBuffer: await res.arrayBuffer() });
           if (live) setHtml(r.value);
         }
-      } catch {
-        if (live) setErr('This file could not be previewed.');
+      } catch (e) {
+        if (live) setErr(`This file could not be previewed here (${(e as Error).message || 'unreadable'}).`);
       }
     })();
     return () => { live = false; };
@@ -69,10 +69,19 @@ export function FileViewerHost() {
       <View style={{ width: '100%', maxWidth: 1100, height: '100%', backgroundColor: colors.paper, borderRadius: 14, overflow: 'hidden' }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderBottomWidth: 1, borderBottomColor: colors.line, flexWrap: 'wrap' }}>
           <Text numberOfLines={1} style={{ flex: 1, minWidth: 160, fontWeight: '800', fontSize: 16, color: colors.navy }}>{req.name}</Text>
-          <View style={{ width: 130 }}><Btn label="Download" tone="ghost" onPress={() => downloadAs(req.name, req.url)} /></View>
+          <View style={{ width: 130 }}><Btn label="Download" tone="ghost" onPress={() => downloadAs(req.name, req.url).catch((e) => setErr((e as Error).message))} /></View>
           <View style={{ width: 100 }}><Btn label="Close" onPress={() => setReq(null)} /></View>
         </View>
-        {err ? <View style={{ padding: 16, gap: 10 }}><Text style={{ color: colors.red }}>{err}</Text><Muted>You can still download it.</Muted></View> : null}
+        {err ? (
+          <View style={{ padding: 16, gap: 10 }}>
+            <Text style={{ color: colors.red }}>{err}</Text>
+            <Muted>Try opening it in an online viewer instead, or download it.</Muted>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              <View style={{ width: 200 }}><Btn label="Open in Office Online" onPress={() => window.open(officeViewerUrl(req.url), '_blank', 'noopener')} /></View>
+              <View style={{ width: 200 }}><Btn label="Open in Google viewer" tone="ghost" onPress={() => window.open(googleViewerUrl(req.url), '_blank', 'noopener')} /></View>
+            </View>
+          </View>
+        ) : null}
         {!err && !sheets && html === null && <View style={{ padding: 16 }}><Muted>Opening…</Muted></View>}
         {sheets && sheets.length > 1 && (
           <ScrollView horizontal style={{ flexGrow: 0, borderBottomWidth: 1, borderBottomColor: colors.line }}>
