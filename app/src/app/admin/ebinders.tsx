@@ -59,13 +59,28 @@ export default function EBinders() {
   const [found, setFound] = useState<{ name: string; count: number; shape: { years: boolean; months: boolean } }[] | null>(null);
   async function findFolders() {
     setTplMsg('Looking through client folders…');
-    setFound(await discoverStructure(clientFolders.map((x) => x.folder.id)));
+    const raw = await discoverStructure(clientFolders.map((x) => x.folder.id));
+    // Spellings that differ only by capital letters are one folder ("Task Schedule" and "Task schedule").
+    const merged = new Map<string, { name: string; count: number; best: number; shape: { years: boolean; months: boolean } }>();
+    for (const r of raw) {
+      const k = r.name.toLowerCase();
+      const m = merged.get(k);
+      if (!m) merged.set(k, { name: r.name, count: r.count, best: r.count, shape: { ...r.shape } });
+      else { m.count += r.count; if (r.count > m.best) { m.name = r.name; m.best = r.count; } m.shape = { years: m.shape.years || r.shape.years, months: m.shape.months || r.shape.months }; }
+    }
+    const list = [...merged.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    setFound(list);
+    // Pre-pick the folders most clients have; one-offs and misspellings stay off.
+    const need = Math.max(2, Math.ceil(clientFolders.length * 0.3));
+    setPicked(list.filter((x) => x.count >= need).map((x) => x.name));
     setTplMsg('');
   }
+  const [picked, setPicked] = useState<string[]>([]);
   async function useFound() {
     if (!found) return;
-    await saveFolderTemplate(found.map((x) => x.name), Object.fromEntries(found.map((x) => [x.name, x.shape])));
-    setTplMsg(`The folder list now matches the ${found.length} folders found in your client folders.`);
+    const chosen = found.filter((x) => picked.includes(x.name));
+    await saveFolderTemplate(chosen.map((x) => x.name), Object.fromEntries(chosen.map((x) => [x.name, x.shape])));
+    setTplMsg(`New clients will get these ${chosen.length} folders.`);
     setFound(null);
   }
   const [renFrom, setRenFrom] = useState<string | null>(null);
@@ -125,10 +140,10 @@ export default function EBinders() {
             <View style={{ width: 280 }}><Btn label="Find folders in client folders" tone="ghost" onPress={findFolders} /></View>
             {found && (
               <>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                  {found.map((x) => <Tag key={x.name} text={`${x.name} (${x.count})${x.shape.months ? ' · by year and month' : x.shape.years ? ' · by year' : ''}`} tone="neutral" />)}
-                </View>
-                <View style={{ width: 280 }}><Btn label={`Use these ${found.length} as the list`} onPress={useFound} /></View>
+                <Muted>These are the folders directly inside your client folders ({clientFolders.length} clients). The ones most clients have are ticked. Tap to add or remove one, then use the ticked folders for new clients.</Muted>
+                <Chips options={found.map((x) => ({ value: x.name, label: `${x.name} (${x.count})${x.shape.months ? ' · year and month' : x.shape.years ? ' · year' : ''}` }))} selected={picked}
+                  onToggle={(v) => setPicked((c) => (c.includes(v) ? c.filter((x) => x !== v) : [...c, v]))} />
+                <View style={{ width: 320 }}><Btn label={`Use the ${picked.length} ticked folders`} onPress={useFound} disabled={picked.length === 0} /></View>
               </>
             )}
           </View>
