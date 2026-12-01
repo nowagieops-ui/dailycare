@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import { useStaff } from '../../lib/admin-data';
 import { useAuth } from '../../lib/auth';
 import { useClients } from '../../lib/admin-data';
-import { ensureClientFolder, renameCategoryEverywhere } from '../../lib/drive';
+import { discoverCategories, ensureClientFolder, renameCategoryEverywhere, useClientFolders } from '../../lib/drive';
 import { audienceLabel, saveFolderTemplate, useAdminDocs, useFolderTemplate, useSignatures, type EDoc } from '../../lib/ebinder';
 import { colors } from '../../lib/theme';
 import { Btn, Card, Chips, Field, fmtDay, Muted, Screen, s, Tag } from '../../lib/ui';
@@ -54,6 +54,19 @@ export default function EBinders() {
     setNewName(''); setTplMsg(`Adding "${n}" to every client…`);
     if (profile) for (const c of clients) await ensureClientFolder(c, n, profile.uid, profile.name).catch(() => {});
     setTplMsg(`"${n}" added to all ${clients.length} clients. New clients get it automatically.`);
+  }
+  const { clientFolders } = useClientFolders(true);
+  const [found, setFound] = useState<{ name: string; count: number }[] | null>(null);
+  async function findFolders() {
+    setTplMsg('Looking through client folders…');
+    setFound(await discoverCategories(clientFolders.map((x) => x.folder.id)));
+    setTplMsg('');
+  }
+  async function useFound() {
+    if (!found) return;
+    await saveFolderTemplate(found.map((x) => x.name));
+    setTplMsg(`The folder list now matches the ${found.length} folders found in your client folders.`);
+    setFound(null);
   }
   const [renFrom, setRenFrom] = useState<string | null>(null);
   const [renTo, setRenTo] = useState('');
@@ -106,6 +119,20 @@ export default function EBinders() {
           <View style={{ flex: 1, minWidth: 200 }}><Field label="New folder name" value={newName} onChangeText={setNewName} /></View>
           <View style={{ width: 150 }}><Btn label="Add folder" onPress={addCategory} disabled={!newName.trim()} /></View>
         </View>
+        {profile?.role === 'super_admin' && (
+          <View style={{ gap: 8, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 10 }}>
+            <Muted>Already have folders in your client folders? Match this list to them.</Muted>
+            <View style={{ width: 280 }}><Btn label="Find folders in client folders" tone="ghost" onPress={findFolders} /></View>
+            {found && (
+              <>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {found.map((x) => <Tag key={x.name} text={`${x.name} (${x.count})`} tone="neutral" />)}
+                </View>
+                <View style={{ width: 280 }}><Btn label={`Use these ${found.length} as the list`} onPress={useFound} /></View>
+              </>
+            )}
+          </View>
+        )}
         {tplMsg ? <Muted>{tplMsg}</Muted> : null}
       </Card>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>

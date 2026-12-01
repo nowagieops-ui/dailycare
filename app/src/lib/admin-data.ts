@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { collection, onSnapshot, orderBy, query, where, limit, Timestamp, type Query } from 'firebase/firestore';
 import { db } from './firebase';
+import { registerClientFolders } from './drive';
 import type { AlertDoc, Client, Shift, UserProfile } from './types';
 
 function useLive<T>(q: () => Query): T[] {
@@ -10,8 +11,11 @@ function useLive<T>(q: () => Query): T[] {
 }
 
 // Sorted in the app, not the database: client names are sensitive and must not be indexed.
-export const useClients = () =>
-  [...useLive<Client>(() => query(collection(db, 'clients')))].sort((a, b) => a.name.localeCompare(b.name));
+export const useClients = () => {
+  const rows = useLive<Client>(() => query(collection(db, 'clients')));
+  registerClientFolders(rows);
+  return [...rows].sort((a, b) => a.name.localeCompare(b.name));
+};
 export const useStaff = () => useLive<UserProfile & { id: string }>(() => query(collection(db, 'users'), orderBy('name')));
 export const useOpenAlerts = () =>
   useLive<AlertDoc>(() => query(collection(db, 'alerts'), where('resolved', '==', false), limit(50)));

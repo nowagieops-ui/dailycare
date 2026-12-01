@@ -7,7 +7,7 @@ import { deleteObject, getDownloadURL, ref, uploadBytesResumable } from 'firebas
 import { db, storage } from './firebase';
 import { FOLDERS } from './ebinder';
 import { checkUpload, propagate, roleKey, type Access, type Share } from './drive-access';
-import { STATUS_FOLDER, statusOf } from './clientStatus';
+import { folderStatus, STATUS_FOLDER, statusOf } from './clientStatus';
 import type { Client, ClientStatus, DriveItem, Role } from './types';
 
 const col = () => collection(db, 'drive');
@@ -57,11 +57,16 @@ async function parentAccess(parent: DriveItem | null): Promise<{ access: Access;
 }
 
 // ---- Client folders: file manager <-> eBinder link ----
-// Every client has a folder  Individuals / <client> / <eBinder folder>.  A file added there also appears in that
+// Every client has a folder  Clients / <status> / <client> / <eBinder folder>.  A file added there also appears in that
 // client's eBinder, and a document uploaded to a client's eBinder also appears in that folder. Ids are fixed so the
 // folders are never duplicated, whichever side creates them first.
 export const ROOT_ID = 'individuals';
-export const clientFolderId = (clientId: string) => `c_${clientId}`;
+export const ROOT_NAME = 'Clients';
+
+// A client's top folder: usually c_<client id>, or the id of the folder the client was created from.
+const folderIds = new Map<string, string>();
+export const registerClientFolders = (clients: Pick<Client, 'id' | 'folderId'>[]) => { for (const c of clients) if (c.folderId) folderIds.set(c.id, c.folderId); };
+export const clientFolderId = (clientId: string) => folderIds.get(clientId) ?? `c_${clientId}`;
 const subFolderId = (clientId: string, name: string) => `c_${clientId}__${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
 
 async function ensureFolder(id: string, name: string, parent: DriveItem | null, uid: string, ownerName: string, extra: Partial<DriveItem>): Promise<DriveItem> {
@@ -77,44 +82,139 @@ async function ensureFolder(id: string, name: string, parent: DriveItem | null, 
   return { ...(data as unknown as DriveItem), id };
 }
 
-/** The client's eBinder folder (creating Individuals / client / folder as needed). `folder` '' = the client's top folder. */
-const statusFolderId = (s: ClientStatus) => `st_${s}`;
+/** The top "Clients" folder (called Individuals before). */
+export async function ensureRoot(uid: string, ownerName: string): Promise<DriveItem> {
+  const root = await ensureFolder(ROOT_ID, ROOT_NAME, null, uid, ownerName, {});
+  if (root.name !== ROOT_NAME) { await updateDoc(doc(db, 'drive', ROOT_ID), { name: ROOT_NAME }).catch(() => {}); root.name = ROOT_NAME; }
+  return root;
+}
 
-export async function ensureClientFolder(client: Pick<Client, 'id' | 'name'> & { status?: ClientStatus }, folder: string, uid: string, ownerName: string): Promise<DriveItem> {
-  const root = await ensureFolder(ROOT_ID, 'Individuals', null, uid, ownerName, {});
-  // New client folders sit under their status folder (Potential, Pending, Active, ...).
-  const stKey = statusOf({ status: client.status });
-  const stFolder = await ensureFolder(statusFolderId(stKey), STATUS_FOLDER[stKey], root, uid, ownerName, {});
-  const top = await ensureFolder(clientFolderId(client.id), client.name, stFolder, uid, ownerName, { clientId: client.id, ebinderFolder: '' });
+/** The folder for a status under Clients, matched by name ("2. Active"). Made, with the agency's numbering, if it is missing. */
+export async function findStatusFolder(status: ClientStatus, uid: string, ownerName: string): Promise<DriveItem> {
+  const root = await ensureRoot(uid, ownerName);
+  const kids = await getDocs(query(col(), where('parentId', '==', ROOT_ID), where('type', '==', 'folder')));
+  const mine = kids.docs.filter((d) => folderStatus(String(d.data().name)) === status);
+  const exact = mine.find((d) => d.data().name === STATUS_FOLDER[status]) ?? mine[0];
+  if (exact) return { ...(exact.data() as DriveItem), id: exact.id };
+  return createFolder(STATUS_FOLDER[status], root, uid, ownerName);
+}
+
+/** The client's folder, or a folder inside it. `folder` '' = the client's top folder. Made if missing. */
+export async function ensureClientFolder(client: Pick<Client, 'id' | 'name' | 'folderId'> & { status?: ClientStatus }, folder: string, uid: string, ownerName: string): Promise<DriveItem> {
+  const topId = client.folderId ?? clientFolderId(client.id);
+  let top: DriveItem;
+  const have = await getDoc(doc(db, 'drive', topId));
+  if (have.exists()) top = { ...(have.data() as DriveItem), id: topId };
+  else {
+    const st = await findStatusFolder(statusOf({ status: client.status }), uid, ownerName);
+    top = await ensureFolder(topId, client.name, st, uid, ownerName, { clientId: client.id, ebinderFolder: '' });
+  }
   if (!folder || folder === 'General') return top;
-  // A folder renamed from its original name keeps its id, so find it by its eBinder folder name first.
-  const renamed = await getDocs(query(col(), where('clientId', '==', client.id), where('ebinderFolder', '==', folder)));
-  const hit = renamed.docs.find((d) => d.data().type === 'folder' && d.data().parentId === top.id);
+  // Look for the folder by name, so folders made by hand or imported are used, not duplicated.
+  const kids = await getDocs(query(col(), where('parentId', '==', top.id), where('type', '==', 'folder')));
+  const hit = kids.docs.find((d) => String(d.data().name).trim().toLowerCase() === folder.trim().toLowerCase());
   if (hit) return { ...(hit.data() as DriveItem), id: hit.id };
   return ensureFolder(subFolderId(client.id, folder), folder, top, uid, ownerName, { clientId: client.id, ebinderFolder: folder });
 }
 
-/** Makes sure each client has a folder with the standard eBinder subfolders. Safe to run repeatedly. */
-export async function syncClientFolders(clients: (Pick<Client, 'id' | 'name'> & { status?: ClientStatus })[], existing: DriveItem[], uid: string, ownerName: string, folders: readonly string[] = FOLDERS) {
-  const ids = new Set(existing.map((f) => f.id));
+/** Moves a client's folder under the folder for their new status. */
+export async function moveClientToStatus(client: Pick<Client, 'id' | 'name' | 'folderId'>, status: ClientStatus, uid: string, ownerName: string) {
+  const topId = client.folderId ?? clientFolderId(client.id);
+  const snap = await getDoc(doc(db, 'drive', topId));
+  if (!snap.exists()) return;
+  const top = { ...(snap.data() as DriveItem), id: topId };
+  const dest = await findStatusFolder(status, uid, ownerName);
+  if (top.parentId !== dest.id) await moveFolder(top, dest);
+}
+
+/** Folders directly under Clients (the statuses), then the folders under those (the clients). */
+export function useClientFolders(enabled = true) {
+  const [statuses, setStatuses] = useState<DriveItem[]>([]);
+  const [clients, setClients] = useState<DriveItem[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    if (!enabled) return;
+    return onSnapshot(query(col(), where('parentId', '==', ROOT_ID), where('type', '==', 'folder'), where('linked', '==', true)),
+      (s) => setStatuses(s.docs.map((d) => ({ ...(d.data() as DriveItem), id: d.id }))), () => {});
+  }, [enabled]);
+  const ids = statuses.filter((f) => folderStatus(f.name)).map((f) => f.id).sort().join(',');
+  useEffect(() => {
+    if (!enabled) return;
+    const list = ids ? ids.split(',') : [];
+    if (list.length === 0) { setClients([]); setLoaded(true); return; }
+    return onSnapshot(query(col(), where('parentId', 'in', list.slice(0, 30)), where('type', '==', 'folder'), where('linked', '==', true)),
+      (s) => { setClients(s.docs.map((d) => ({ ...(d.data() as DriveItem), id: d.id }))); setLoaded(true); }, () => setLoaded(true));
+  }, [enabled, ids]);
+  const statusOfFolder = (id: string) => { const f = statuses.find((x) => x.id === id); return f ? folderStatus(f.name) : null; };
+  return { clientFolders: clients.map((f) => ({ folder: f, status: statusOfFolder(f.parentId ?? '') })).filter((x): x is { folder: DriveItem; status: ClientStatus } => !!x.status), loaded };
+}
+
+/**
+ * Keeps client records in step with the folders: a client folder with no record gets one (to complete later), and a
+ * client's status always follows the status folder it sits in.
+ */
+export async function reconcileClients(folders: { folder: DriveItem; status: ClientStatus }[], clients: Client[]) {
+  const byFolder = new Map<string, Client>();
+  for (const c of clients) byFolder.set(c.folderId ?? `c_${c.id}`, c);
+  const ops: (() => Promise<unknown>)[] = [];
+  let batch = writeBatch(db); let n = 0;
+  const flush = async () => { if (n) { await batch.commit(); batch = writeBatch(db); n = 0; } };
+  for (const { folder, status } of folders) {
+    const c = byFolder.get(folder.id);
+    if (!c) {
+      batch.set(doc(db, 'clients', folder.id), {
+        name: folder.name, address: '', lat: 0, lng: 0, radiusM: 7.62, serviceLines: [], defaultTasks: [], status, folderId: folder.id, fromFolder: true, needsProfile: true,
+      }, { merge: true });
+      n++;
+    } else if (statusOf(c) !== status || c.folderId !== folder.id) {
+      batch.update(doc(db, 'clients', c.id), { status, folderId: folder.id });
+      n++;
+    }
+    if (n >= 400) await flush();
+  }
+  await flush();
+  void ops;
+}
+
+/** Makes sure each client made in the app has a folder with the standard eBinder subfolders. Safe to run repeatedly. */
+export async function syncClientFolders(clients: (Pick<Client, 'id' | 'name' | 'folderId'> & { status?: ClientStatus; fromFolder?: boolean })[], existing: DriveItem[], uid: string, ownerName: string, folders: readonly string[] = FOLDERS) {
+  await ensureRoot(uid, ownerName);
   const hasCat = (cid: string, f: string) => existing.some((x) => x.clientId === cid && x.ebinderFolder === f && x.type === 'folder');
   for (const c0 of clients) {
     const c = c0 as typeof c0 & { folderRemoved?: boolean; skipFolders?: string[] };
-    if (c.folderRemoved) continue; // deleted on purpose
+    if (c.folderRemoved || c.fromFolder) continue; // folders that came from the file manager keep exactly what they have
     const wanted = folders.filter((f) => !(c.skipFolders ?? []).includes(f));
-    // Keep each client's folder under the folder for their current status.
-    const top = existing.find((f) => f.id === clientFolderId(c.id));
-    if (top) {
-      const want = statusFolderId(statusOf({ status: c.status }));
-      if (top.parentId !== want) {
-        const root = await ensureFolder(ROOT_ID, 'Individuals', null, uid, ownerName, {});
-        const dest = await ensureFolder(want, STATUS_FOLDER[statusOf({ status: c.status })], root, uid, ownerName, {});
-        await moveFolder(top, dest).catch(() => {});
-      }
-    }
-    if (ids.has(clientFolderId(c.id)) && wanted.every((f) => hasCat(c.id, f))) continue;
+    if (existing.some((f) => f.id === (c.folderId ?? `c_${c.id}`)) && wanted.every((f) => hasCat(c.id, f))) continue;
     for (const f of wanted) await ensureClientFolder(c, f, uid, ownerName);
   }
+}
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const isYear = (n: string) => /^\d{4}$/.test(n.trim());
+const monthNo = (n: string) => { const m = n.trim().match(/^(\d{1,2})\s*[.)\-]/); return m ? Number(m[1]) : 0; };
+
+/**
+ * Where a document dated `date` goes inside a category folder. Categories the agency keeps by year get a folder for the
+ * year (2027) and, where months are used, a month folder in the same format (1.January). Missing ones are created.
+ */
+export async function ensureDatedFolder(category: DriveItem, date: Date, uid: string, ownerName: string): Promise<DriveItem> {
+  const kids = await getDocs(query(col(), where('parentId', '==', category.id), where('type', '==', 'folder')));
+  const years = kids.docs.filter((d) => isYear(String(d.data().name)));
+  if (years.length === 0) return category;
+  const yName = String(date.getFullYear());
+  let yearDoc = years.find((d) => String(d.data().name).trim() === yName);
+  let year: DriveItem = yearDoc ? { ...(yearDoc.data() as DriveItem), id: yearDoc.id } : await createFolder(yName, category, uid, ownerName);
+  // Months are used if any year folder here has month folders.
+  let usesMonths = false;
+  for (const y of years) {
+    const sub = await getDocs(query(col(), where('parentId', '==', y.id), where('type', '==', 'folder')));
+    if (sub.docs.some((d) => monthNo(String(d.data().name)) > 0)) { usesMonths = true; break; }
+  }
+  if (!usesMonths) return year;
+  const subs = await getDocs(query(col(), where('parentId', '==', year.id), where('type', '==', 'folder')));
+  const m = date.getMonth() + 1;
+  const hit = subs.docs.find((d) => monthNo(String(d.data().name)) === m);
+  return hit ? { ...(hit.data() as DriveItem), id: hit.id } : createFolder(`${m}.${MONTHS[m - 1]}`, year, uid, ownerName);
 }
 
 async function commitBatches(ops: { ref: ReturnType<typeof doc>; data: Record<string, unknown> }[]) {
@@ -374,6 +474,12 @@ export async function deleteItem(item: DriveItem) {
     all.slice(i, i + MAX_BATCH).forEach((f) => batch.delete(doc(db, 'drive', f.id)));
     await batch.commit();
   }
+  // A client record that was made from a deleted client folder goes with it.
+  for (const f of all) {
+    if (f.type !== 'folder' || !(f.id === item.id || f.parentId === item.id)) continue;
+    const c = await getDoc(doc(db, 'clients', f.id)).catch(() => null);
+    if (c?.exists() && c.data().fromFolder) await deleteDoc(doc(db, 'clients', f.id)).catch(() => {});
+  }
   // Remember that a client's folder (or one of its eBinder folders) was removed on purpose, so opening the file
   // manager does not recreate it.
   for (const f of all) {
@@ -391,4 +497,14 @@ export async function fileUrl(item: DriveItem): Promise<string> {
     if (d?.pdfPath) return getDownloadURL(ref(storage, d.pdfPath));
   }
   return getDownloadURL(ref(storage, `drive/${item.id}`));
+}
+
+/** The folder names found inside client folders, with how many clients have each (used to set the eBinder categories). */
+export async function discoverCategories(clientFolderIds: string[]): Promise<{ name: string; count: number }[]> {
+  const counts = new Map<string, number>();
+  for (let i = 0; i < clientFolderIds.length; i += 30) {
+    const snap = await getDocs(query(col(), where('parentId', 'in', clientFolderIds.slice(i, i + 30)), where('type', '==', 'folder'), where('linked', '==', true)));
+    for (const d of snap.docs) { const n = String(d.data().name).trim(); counts.set(n, (counts.get(n) ?? 0) + 1); }
+  }
+  return [...counts.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, undefined, { numeric: true }));
 }

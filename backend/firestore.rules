@@ -105,7 +105,11 @@ service cloud.firestore {
               : (driveDoc(request.resource.data.parentId).get('linked', false) == true
                  && request.resource.data.viewers == driveDoc(request.resource.data.parentId).viewers
                  && request.resource.data.uploaders == driveDoc(request.resource.data.parentId).uploaders)));
-      allow update, delete: if isSuper();
+      allow delete: if isSuper();
+      // Office roles may move or rename items inside the Clients tree (for example, when a client's status changes).
+      allow update: if isSuper() || (isOffice() && resource.data.get('linked', false) == true && request.resource.data.get('linked', false) == true
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['parentId', 'path', 'viewers', 'uploaders', 'name', 'ebinderFolder', 'clientId']));
     }
 
     // In-app notification inbox: written by Cloud Functions; people read their own and mark them read.

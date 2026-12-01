@@ -85,7 +85,7 @@ export const ADMIN_TOUR: (TourStep & { superOnly?: boolean })[] = [
   { route: '/admin/records', title: 'Visit records', body: 'Each finished shift becomes a record.',
     points: ['It combines the checklist, the daily note and the clock times.', 'Use it to check notes against client goals before audits.'] },
   { route: '/admin/files', title: 'File manager', body: 'A full folder system, like the one used before.', superOnly: true,
-    points: ['Individuals holds every client, grouped by stage, and it mirrors their eBinder. Files added in either place appear in both.', 'Create folder, Upload files, Upload folder, and Import ZIP for moving everything from the old system.', 'Rename and Share work on any file or folder.', 'Delete removes it for good, so deactivating is safer for people.'] },
+    points: ['Clients holds every client, in a folder for each status (Active, Respite, Pending and so on), and it mirrors their eBinder. Files added in either place appear in both.', 'Create folder, Upload files, Upload folder, and Import ZIP for moving everything from the old system.', 'Rename and Share work on any file or folder.', 'Delete removes it for good, so deactivating is safer for people.'] },
   { route: '/admin/audit', title: 'Audit log', body: 'Who did what, and when.', superOnly: true,
     points: ['Every important change is recorded with the person\'s name and email, and the time.', 'Filter by category (file manager, DSP, client, and more), person and date range.', 'Entries cannot be edited or deleted.', 'It only works if everyone uses their own login.'] },
   { route: '/admin/settings', title: 'Settings', body: 'Agency profile and access.',

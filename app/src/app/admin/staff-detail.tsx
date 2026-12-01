@@ -7,12 +7,13 @@ import { useShiftsBetween, useStaff } from '../../lib/admin-data';
 import { useAuth } from '../../lib/auth';
 import { useCredentials, stageOf, stageTone } from '../../lib/credentials';
 import { daysLeft, stageLabel } from '../../lib/expiry';
+import { DateField } from '../../components/DateTimeFields';
 import { audit } from '../../lib/audit';
 import { db, functions } from '../../lib/firebase';
 import { ensureDspFolder, moveFolder, useAllFolders } from '../../lib/drive';
 import type { DriveItem } from '../../lib/types';
 import { colors } from '../../lib/theme';
-import { Btn, Card, Field, fmtDay, fmtTime, initials, Muted, Pill, s, Screen, Tag } from '../../lib/ui';
+import { Btn, Card, Chips, Field, fmtDay, fmtTime, initials, Muted, Pill, s, Screen, Tag } from '../../lib/ui';
 import { addDays, hoursWorked, startOfDay } from '../../lib/week';
 import { ROLE_LABEL } from './staff';
 
@@ -30,11 +31,28 @@ export default function StaffDetail() {
   const isSuper = profile?.role === 'super_admin';
   const { items: allFolders } = useAllFolders(isSuper);
   const [fq, setFq] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [eName, setEName] = useState('');
+  const [ePhone, setEPhone] = useState('');
+  const [eRole, setERole] = useState<string[]>([]);
+  const [eStart, setEStart] = useState('');
+  const [emsg, setEmsg] = useState('');
   const [fmsg, setFmsg] = useState('');
   const pathName = (f: DriveItem) => [...f.path.map((p) => allFolders.find((x) => x.id === p)?.name ?? ''), f.name].filter(Boolean).join(' / ');
   const current = allFolders.find((f) => f.id === user?.recordsFolderId);
   const choices = allFolders.filter((f) => !f.clientId && !f.dspId).map((f) => ({ f, label: pathName(f) }))
     .filter((x) => x.label.toLowerCase().includes(fq.trim().toLowerCase())).sort((a, b) => a.label.localeCompare(b.label)).slice(0, 12);
+  function startEdit() { setEName(user!.name); setEPhone(user!.phone ?? ''); setERole([user!.role]); setEStart(user!.startDate ?? ''); setEmsg(''); setEditing(true); }
+  async function saveEdit() {
+    const changes: string[] = [];
+    if (eName.trim() !== user!.name) changes.push(`name "${user!.name}" to "${eName.trim()}"`);
+    if (eRole[0] !== user!.role) changes.push(`role ${ROLE_LABEL[user!.role]} to ${ROLE_LABEL[eRole[0] as keyof typeof ROLE_LABEL]}`);
+    if (ePhone.trim() !== (user!.phone ?? '')) changes.push('phone');
+    if (eStart !== (user!.startDate ?? '')) changes.push('start date');
+    await updateDoc(doc(db, 'users', user!.id), { name: eName.trim(), phone: ePhone.trim(), role: eRole[0] as never, ...(eStart ? { startDate: eStart } : {}) });
+    audit(profile, 'dsp', `Edited ${user!.name}: ${changes.join(', ') || 'no changes'}`);
+    setEditing(false); setEmsg('Saved. A role change takes effect the next time they sign in.');
+  }
   /** Moves the DSP's records folder to the sibling "Active" / "Inactive" folder when their status changes. */
   async function followStatus(nowActive: boolean) {
     if (!isSuper || !current) return '';
@@ -150,6 +168,26 @@ export default function StaffDetail() {
               </View>
               {current && <Btn label="Open their folder" tone="ghost" onPress={() => router.push({ pathname: '/admin/files', params: { folder: current.id } } as never)} />}
               {fmsg ? <Muted>{fmsg}</Muted> : null}
+            </Card>
+          )}
+          {isSuper && (
+            <Card>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <Text style={s.h2}>Edit details</Text>
+                <View style={{ width: 130 }}><Btn label={editing ? 'Cancel' : 'Edit'} tone="ghost" onPress={() => (editing ? setEditing(false) : startEdit())} /></View>
+              </View>
+              {editing && (
+                <>
+                  <Field label="Full name" value={eName} onChangeText={setEName} />
+                  <Field label="Phone" value={ePhone} onChangeText={setEPhone} keyboardType="phone-pad" />
+                  <DateField label="Start date" value={eStart} onChange={setEStart} optional />
+                  <Text style={{ fontWeight: '600' }}>Role</Text>
+                  <Chips options={Object.entries(ROLE_LABEL).map(([k, v]) => ({ value: k, label: v }))} selected={eRole} onToggle={(v) => setERole([v])} />
+                  <Muted>Email is the login, so it can't be changed here.</Muted>
+                  <Btn label="Save changes" onPress={saveEdit} disabled={!eName.trim() || eRole.length === 0} />
+                </>
+              )}
+              {emsg ? <Muted>{emsg}</Muted> : null}
             </Card>
           )}
           <Card>

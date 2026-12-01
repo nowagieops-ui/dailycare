@@ -3,16 +3,18 @@ import { Pressable, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { doc, updateDoc } from 'firebase/firestore';
 import { AddressPicker } from '../../components/AddressPicker';
+import { ClientBinder } from '../../components/ClientBinder';
 import { DateField, TimeField } from '../../components/DateTimeFields';
 import { useClients, useShiftsBetween } from '../../lib/admin-data';
 import { useAuth } from '../../lib/auth';
-import { clientFolderId } from '../../lib/drive';
+import { clientFolderId, moveClientToStatus } from '../../lib/drive';
 import { audienceLabel, useAdminDocs, useFolderTemplate } from '../../lib/ebinder';
 import { audit } from '../../lib/audit';
 import { ALL_STATUSES, earnedStatus, STATUS_LABEL, STATUS_TONE, statusOf } from '../../lib/clientStatus';
 import { db } from '../../lib/firebase';
 import { feetToM, mToFeet } from '../../lib/geo';
 import { colors } from '../../lib/theme';
+import type { ClientStatus } from '../../lib/types';
 import { Btn, Card, Chips, fmtDay, fmtTime, Field, initials, Muted, s, Screen, Tag } from '../../lib/ui';
 import { addDays, startOfDay } from '../../lib/week';
 import { reviewStatus } from './clients';
@@ -54,7 +56,7 @@ export default function ClientDetail() {
   async function saveEdit() {
     await updateDoc(doc(db, 'clients', c!.id), {
       name: eName.trim(), contactName: eContact.trim(), contactPhone: ePhone.trim(), address: eAddr.trim(), radiusM: feetToM(feetN),
-      ...(eLoc ? { lat: eLoc.lat, lng: eLoc.lng } : {}),
+      ...(eLoc ? { lat: eLoc.lat, lng: eLoc.lng, needsProfile: false } : {}),
     });
     audit(profile, 'client', `Edited client details for ${eName.trim()}${addrChanged ? ' (address changed)' : ''}`);
     setEditing(false); setMsg('Client details updated. Shifts already scheduled keep the address they were created with.');
@@ -89,6 +91,12 @@ export default function ClientDetail() {
         <Tag text={st.text} tone={st.tone} />
         <View style={{ minWidth: 130 }}><Btn label={editing ? 'Cancel' : 'Edit details'} tone="ghost" onPress={() => (editing ? setEditing(false) : startEdit())} /></View>
       </Card>
+      {c.needsProfile && (
+        <Card style={{ borderColor: colors.amber }}>
+          <Text style={{ fontWeight: '700', color: colors.amber }}>Profile not finished</Text>
+          <Muted>This client was found in your folders. Use Edit details to add their address, contact and service lines before scheduling shifts.</Muted>
+        </Card>
+      )}
       <Card>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <Text style={s.h2}>Status</Text>
@@ -100,7 +108,7 @@ export default function ClientDetail() {
           onChange={async (v) => { await updateDoc(doc(db, 'clients', c.id), { serviceStart: v }); audit(profile, 'client', `Set service start for ${c.name} to ${v || 'none'}`); }} />
         <Text style={{ fontWeight: '600' }}>Change status manually</Text>
         <Chips options={ALL_STATUSES.map((k) => ({ value: k as string, label: STATUS_LABEL[k] }))} selected={[statusOf(c)]}
-          onToggle={async (v) => { if (v === statusOf(c)) return; await updateDoc(doc(db, 'clients', c.id), { status: v }); audit(profile, 'client', `${c.name} status changed from ${STATUS_LABEL[statusOf(c)]} to ${STATUS_LABEL[v as keyof typeof STATUS_LABEL]} (manual)`); }} />
+          onToggle={async (v) => { if (v === statusOf(c)) return; await updateDoc(doc(db, 'clients', c.id), { status: v }); if (profile) await moveClientToStatus(c, v as ClientStatus, profile.uid, profile.name).catch(() => setMsg('Status saved, but the folder could not be moved.')); audit(profile, 'client', `${c.name} status changed from ${STATUS_LABEL[statusOf(c)]} to ${STATUS_LABEL[v as keyof typeof STATUS_LABEL]} (manual)`); }} />
       </Card>
       {editing && (
         <Card>
@@ -137,11 +145,12 @@ export default function ClientDetail() {
 
       {tab === 'eBinder' && (
         <>
+          <ClientBinder client={c} />
           <Card>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
               <View style={{ flex: 1, minWidth: 220 }}>
-                <Text style={s.h2}>{c.name}'s eBinder</Text>
-                <Muted>Everything here is also in this client's folder in the file manager. A file added in either place shows up in both.</Muted>
+                <Text style={s.h2}>Documents shared with DSPs</Text>
+                <Muted>Forms and policies for staff to read or sign. Documents in the folders above are the client's own records.</Muted>
               </View>
               <View style={{ flexDirection: 'row', gap: 8 }}>
                 <View style={{ width: 170 }}><Btn label="Upload document" onPress={() => router.push({ pathname: '/admin/ebinder-new', params: { clientId: c.id } } as never)} /></View>

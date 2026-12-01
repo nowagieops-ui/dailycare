@@ -382,3 +382,59 @@ exports.refreshClaims = onCall(async (req) => {
   await getAuth().setCustomUserClaims(req.auth.uid, { role: u.role, active: u.active === true });
   return { ok: true };
 });
+
+// ---- Yearly folders: every category kept by year gets the new year (and its months) ----
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const isYearName = (n) => /^\d{4}$/.test(String(n).trim());
+const monthNumber = (n) => { const m = String(n).trim().match(/^(\d{1,2})\s*[.)\-]/); return m ? Number(m[1]) : 0; };
+
+/**
+ * For each folder that holds year folders (2025, 2026...), creates the folder for `year` if it is missing, and month
+ * folders in the same format (1.January) when the latest year uses months. Existing folders are never touched.
+ */
+async function rollYearFolders(year) {
+  const snap = await db.collection('drive').where('type', '==', 'folder').get();
+  const all = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const byParent = new Map();
+  for (const f of all) byParent.set(f.parentId ?? '', [...(byParent.get(f.parentId ?? '') ?? []), f]);
+  let created = 0;
+  let batch = db.batch(); let n = 0;
+  const child = (parent, name, extra = {}) => {
+    const ref = db.collection('drive').doc();
+    batch.set(ref, {
+      type: 'folder', name, parentId: parent.id, path: [...(parent.path ?? []), parent.id], ownerId: parent.ownerId ?? '', ownerName: 'Automatic',
+      ownShares: [], viewers: parent.viewers ?? [], uploaders: parent.uploaders ?? [], sharedRoot: false, createdAt: Timestamp.now(),
+      ...(parent.linked ? { linked: true } : {}), ...(parent.clientId ? { clientId: parent.clientId, ebinderFolder: parent.ebinderFolder ?? '' } : {}), ...extra,
+    });
+    n++; created++;
+    return { id: ref.id, ...parent, name, parentId: parent.id, path: [...(parent.path ?? []), parent.id] };
+  };
+  for (const [, kids] of byParent) {
+    const parent = all.find((f) => f.id === kids[0].parentId);
+    if (!parent) continue;
+    const years = kids.filter((k) => isYearName(k.name));
+    if (years.length === 0 || years.some((y) => y.name.trim() === String(year))) continue;
+    if (Math.max(...years.map((y) => Number(y.name))) > year) continue;
+    const newYear = child(parent, String(year));
+    const latest = years.sort((a, b) => Number(b.name) - Number(a.name))[0];
+    const usesMonths = (byParent.get(latest.id) ?? []).some((m) => monthNumber(m.name) > 0);
+    if (usesMonths) for (let m = 1; m <= 12; m++) child(newYear, `${m}.${MONTH_NAMES[m - 1]}`);
+    if (n >= 400) { await batch.commit(); batch = db.batch(); n = 0; }
+  }
+  if (n) await batch.commit();
+  return created;
+}
+
+/** Jan 1, shortly after midnight Eastern: make the new year's folders. */
+exports.yearFolders = onSchedule({ schedule: '10 0 1 1 *', timeZone: TIMEZONE, memory: '1GiB', timeoutSeconds: 540 }, async () => {
+  await rollYearFolders(new Date().getFullYear());
+});
+/** Super admins can run it by hand for a year (for example to create next year's folders early). */
+exports.createYearFolders = onCall({ memory: '1GiB', timeoutSeconds: 540 }, async (req) => {
+  if (!req.auth) throw new HttpsError('unauthenticated', 'Sign in first.');
+  const me = await db.collection('users').doc(req.auth.uid).get();
+  if (!me.exists || me.data().active !== true || me.data().role !== 'super_admin') throw new HttpsError('permission-denied', 'Super admins only.');
+  const year = Number(req.data?.year);
+  if (!Number.isInteger(year) || year < 2020 || year > 2100) throw new HttpsError('invalid-argument', 'Choose a year.');
+  return { created: await rollYearFolders(year) };
+});

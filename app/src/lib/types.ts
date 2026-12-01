@@ -65,7 +65,7 @@ export const SERVICE_LINES = [
   'Community Development', 'Nursing Support', 'Transportation',
 ] as const;
 
-export type ClientStatus = 'potential' | 'pending' | 'approved' | 'active' | 'inactive' | 'discharged';
+export type ClientStatus = 'potential' | 'pending' | 'approved' | 'active' | 'respite' | 'discharged' | 'dropped' | 'deceased' | 'inactive';
 
 export interface Client {
   id: string;
@@ -84,6 +84,9 @@ export interface Client {
   nextReview?: string;
   status?: ClientStatus; // missing = active (clients created before statuses existed)
   serviceStart?: string; // YYYY-MM-DD the first service visit is planned for
+  folderId?: string; // this client's folder in the file manager (Clients / <status> / <client>)
+  fromFolder?: boolean; // created from a folder found in the file manager, so its status follows the folder
+  needsProfile?: boolean; // created from a folder: address and service details still to be filled in
   folderRemoved?: boolean; // a super admin deleted this client's file-manager folder on purpose: don't recreate it
   skipFolders?: string[]; // eBinder folders deleted from this client's file-manager folder on purpose
 }
@@ -142,7 +145,7 @@ export interface DriveItem {
   uploaders: string[];
   sharedRoot: boolean; // true where a share was set directly; staff see these at their top level
   ownerName?: string; // who added it (shown as "Updated by")
-  linked?: boolean; // true for the Individuals tree: office roles can read it and its files mirror into eBinders
+  linked?: boolean; // true for the Clients tree: office roles can read it and its files mirror into eBinders
   dspId?: string; // the DSP whose records this folder holds
   clientId?: string; // the client this folder or file belongs to
   ebinderFolder?: string; // eBinder folder name this maps to ('' = the client's top folder, shown as General)

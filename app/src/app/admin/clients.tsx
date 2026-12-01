@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useClients, useShiftsBetween } from '../../lib/admin-data';
 import { useAuth } from '../../lib/auth';
 import { ALL_STATUSES, STATUS_LABEL, STATUS_TONE, statusOf, useAutoStatus } from '../../lib/clientStatus';
+import { moveClientToStatus, reconcileClients, useClientFolders } from '../../lib/drive';
 import { useAdminDocs } from '../../lib/ebinder';
 import { colors } from '../../lib/theme';
 import { Btn, Card, Chips, Muted, Screen, Tag } from '../../lib/ui';
@@ -25,13 +26,23 @@ export default function ClientsDirectory() {
   const [filter, setFilter] = useState<string[]>([]);
   const today = startOfDay(new Date());
   const upcoming = useShiftsBetween(addDays(today, -14), addDays(today, 30));
-  useAutoStatus(all, useAdminDocs(), upcoming, profile);
+  // The status comes from the folder a client sits in (Clients / 2. Active / Name), so folders and this list always agree.
+  const { clientFolders, loaded } = useClientFolders(true);
+  const synced = useRef('');
+  useEffect(() => {
+    if (!loaded) return;
+    const key = clientFolders.map((x) => `${x.folder.id}:${x.status}`).join('|') + '#' + all.map((c) => `${c.id}:${c.status}:${c.folderId}`).join('|');
+    if (synced.current === key) return;
+    synced.current = key;
+    reconcileClients(clientFolders, all).catch(() => {});
+  }, [loaded, clientFolders, all]);
+  useAutoStatus(all, useAdminDocs(), upcoming, profile, (c, s) => (profile ? moveClientToStatus(c, s, profile.uid, profile.name) : Promise.resolve()));
   const clients = filter.length ? all.filter((c) => filter.includes(statusOf(c))) : all;
   const dsps = (id: string) => [...new Set(upcoming.filter((x) => x.clientId === id && x.staffName).map((x) => x.staffName!))].join(', ') || '—';
   const cell = (i: number) => ({ flex: W[i], paddingRight: 8, justifyContent: 'center' as const });
 
   return (
-    <Screen title="Clients Directory">
+    <Screen title="Clients">
       <Chips options={ALL_STATUSES.map((k) => ({ value: k as string, label: `${STATUS_LABEL[k]} (${all.filter((c) => statusOf(c) === k).length})` }))} selected={filter}
         onToggle={(v) => setFilter((f) => (f.includes(v) ? f.filter((x) => x !== v) : [...f, v]))} />
       <View style={{ alignSelf: 'flex-end', width: 160 }}><Btn label="+ Add Client" onPress={() => router.push('/admin/add-client' as never)} /></View>

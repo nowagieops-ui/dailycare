@@ -4,8 +4,9 @@ import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 import { FolderPick } from '../../components/FolderPick';
 import { useAuth } from '../../lib/auth';
 import { audit } from '../../lib/audit';
+import { httpsCallable } from 'firebase/functions';
 import { useAllFolders } from '../../lib/drive';
-import { db } from '../../lib/firebase';
+import { db, functions } from '../../lib/firebase';
 import { usePrefs } from '../../lib/prefs';
 import { colors } from '../../lib/theme';
 import { canAdminister, SERVICE_LINES } from '../../lib/types';
@@ -30,6 +31,13 @@ export default function AdminSettings() {
   const { items: folders } = useAllFolders(isSuper);
   const [dspFolders, setDspFolders] = useState<{ activeId?: string; inactiveId?: string }>({});
   useEffect(() => onSnapshot(doc(db, 'settings', 'dspFolders'), (d) => setDspFolders((d.data() as typeof dspFolders) ?? {}), () => {}), []);
+  const [yearMsg, setYearMsg] = useState('');
+  async function makeYear() {
+    const y = new Date().getFullYear() + 1;
+    setYearMsg(`Creating ${y} folders…`);
+    try { const r = await httpsCallable<{ year: number }, { created: number }>(functions, 'createYearFolders')({ year: y }); setYearMsg(`Created ${r.data.created} folder${r.data.created === 1 ? '' : 's'} for ${y}.`); audit(profile, 'file', `Created the ${y} year folders (${r.data.created})`); }
+    catch { setYearMsg('Could not create them. Try again in a minute.'); }
+  }
   const saveDspFolder = async (k: 'activeId' | 'inactiveId', id: string, label: string) => {
     await setDoc(doc(db, 'settings', 'dspFolders'), { ...dspFolders, [k]: id });
     audit(profile, 'dsp', `Set the ${label} DSP folder`);
@@ -47,6 +55,15 @@ export default function AdminSettings() {
 
   return (
     <Screen title="Settings">
+      {isSuper && (
+        <Card>
+          <Text style={s.h2}>Year folders</Text>
+          <Muted>Folders kept by year (2025, 2026) get the next year created for them on January 1, with month folders such as 1.January where months are used. You can also create next year's folders now.</Muted>
+          <View style={{ width: 260 }}><Btn label={`Create ${new Date().getFullYear() + 1} folders now`} tone="ghost" onPress={makeYear} /></View>
+          {yearMsg ? <Muted>{yearMsg}</Muted> : null}
+        </Card>
+      )}
+
       {isSuper && (
         <Card>
           <Text style={s.h2}>Where DSP records are filed</Text>

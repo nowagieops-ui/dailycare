@@ -49,7 +49,7 @@ export default function AddShift() {
   const units = useUnits();
   const [unitId, setUnitId] = useState<string[]>([]);
   const unitPick = units.find((u) => u.id === unitId[0]);
-  const clients = useClients();
+  const clients = useClients().filter((c) => !c.needsProfile && !!c.address && c.status !== 'discharged' && c.status !== 'dropped' && c.status !== 'deceased');
   const allStaff = useStaff();
   const staff = allStaff.filter((u) => u.role === 'staff' || u.role === 'family_staff');
 
