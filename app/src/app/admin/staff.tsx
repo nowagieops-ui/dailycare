@@ -34,10 +34,10 @@ export default function StaffDirectory() {
   const head = ['Name', 'Role', 'Status', 'Certifications', 'Last clock-in', ''];
 
   return (
-    <Screen title="DSP Directory">
+    <Screen title="Staff Directory">
       {canEdit && <View style={{ flexDirection: 'row', gap: 10, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
         <View style={{ width: 200 }}><Btn label="Generate admin code" tone="ghost" onPress={() => router.push('/admin/add-staff' as never)} /></View>
-        <View style={{ width: 160 }}><Btn label="+ Add DSP" onPress={() => router.push('/admin/add-staff' as never)} /></View>
+        <View style={{ width: 160 }}><Btn label="+ Add Staff" onPress={() => router.push('/admin/add-staff' as never)} /></View>
       </View>}
       <Card style={{ padding: 0, overflow: 'hidden' }}>
         <View style={{ flexDirection: 'row', padding: 12, backgroundColor: colors.bg }}>

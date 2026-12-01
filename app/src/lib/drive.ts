@@ -202,33 +202,45 @@ export async function importTree(
   onProgress?: (done: number, total: number) => void,
 ): Promise<ImportResult> {
   const result: ImportResult = { files: 0, folders: 0, skipped: [] };
-  const cache = new Map<string, DriveItem>();
-  const childFolder = async (par: DriveItem | null, name: string): Promise<DriveItem> => {
+  // Folders are looked up or created once each (concurrent callers share the same pending promise).
+  const cache = new Map<string, Promise<DriveItem>>();
+  const childFolder = (par: DriveItem | null, name: string): Promise<DriveItem> => {
     const key = `${par?.id ?? ''}/${name.toLowerCase()}`;
     const hit = cache.get(key);
     if (hit) return hit;
-    const snap = await getDocs(query(col(), where('parentId', '==', par?.id ?? null), where('type', '==', 'folder')));
-    const found = snap.docs.find((d) => String(d.data().name).toLowerCase() === name.toLowerCase());
-    let item: DriveItem;
-    if (found) item = { ...(found.data() as DriveItem), id: found.id };
-    else { item = await createFolder(name, par, uid, ownerName); result.folders++; }
-    cache.set(key, item);
-    return item;
+    const p = (async () => {
+      const snap = await getDocs(query(col(), where('parentId', '==', par?.id ?? null), where('type', '==', 'folder')));
+      const found = snap.docs.find((d) => String(d.data().name).toLowerCase() === name.toLowerCase());
+      if (found) return { ...(found.data() as DriveItem), id: found.id };
+      const made = await createFolder(name, par, uid, ownerName);
+      result.folders++;
+      return made;
+    })();
+    cache.set(key, p);
+    return p;
   };
   let done = 0;
-  for (const e of entries) {
-    const parts = e.path.split('/').filter((p) => p && p !== '.' && p !== '..');
-    const base = parts.pop();
-    if (!base || base.startsWith('.') || base === 'Thumbs.db' || parts.some((p) => p === '__MACOSX')) { onProgress?.(++done, entries.length); continue; }
-    let cur = parent;
-    for (const seg of parts) cur = await childFolder(cur, seg);
-    const file = e.file.type ? e.file : new File([e.file], base, { type: mimeOf(base) });
-    let problem: string | null;
-    try { problem = await uploadFile(file.name === base ? file : new File([file], base, { type: file.type }), cur, uid, ownerName, office); }
-    catch (err) { problem = `Could not save (${(err as { code?: string }).code ?? (err as Error).message})`; }
-    if (problem) result.skipped.push(`${e.path}: ${problem}`); else result.files++;
-    onProgress?.(++done, entries.length);
-  }
+  const total = entries.length;
+  let next = 0;
+  // No limit on how many files: they upload several at a time, in order of the list.
+  const worker = async () => {
+    while (next < entries.length) {
+      const e = entries[next++];
+      const parts = e.path.split('/').filter((p) => p && p !== '.' && p !== '..');
+      const base = parts.pop();
+      if (!base || base.startsWith('.') || base === 'Thumbs.db' || parts.some((p) => p === '__MACOSX')) { onProgress?.(++done, total); continue; }
+      let problem: string | null;
+      try {
+        let cur = parent;
+        for (const seg of parts) cur = await childFolder(cur, seg);
+        const f = e.file.type ? e.file : new File([e.file], base, { type: mimeOf(base) });
+        problem = await uploadFile(f.name === base ? f : new File([f], base, { type: f.type }), cur, uid, ownerName, office);
+      } catch (err) { problem = `Could not save (${(err as { code?: string }).code ?? (err as Error).message})`; }
+      if (problem) result.skipped.push(`${e.path}: ${problem}`); else result.files++;
+      onProgress?.(++done, total);
+    }
+  };
+  await Promise.all(Array.from({ length: 6 }, worker));
   return result;
 }
 

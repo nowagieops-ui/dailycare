@@ -64,7 +64,7 @@ export default function StaffDetail() {
     } catch { setFmsg('Could not set the folder. Try again.'); }
   }
 
-  if (!user) return <Screen title="DSP"><Muted>Loading…</Muted></Screen>;
+  if (!user) return <Screen title="Staff"><Muted>Loading…</Muted></Screen>;
   async function doDelete() {
     setBusy(true);
     try {
@@ -94,7 +94,7 @@ export default function StaffDetail() {
   );
 
   return (
-    <Screen title="DSP">
+    <Screen title="Staff">
       <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
         <View style={{ width: 56, height: 56, borderRadius: 28, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' }}>
           <Text style={{ color: '#fff', fontWeight: '800', fontSize: 18 }}>{initials(user.name)}</Text>
