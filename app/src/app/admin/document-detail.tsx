@@ -4,6 +4,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { doc, updateDoc } from 'firebase/firestore';
 import { useStaff } from '../../lib/admin-data';
 import { db } from '../../lib/firebase';
+import { openFile } from '../../lib/viewer';
 import { audienceLabel, pdfUrl, renderBody, useAdminDocs, useDocEvents, useSignatures } from '../../lib/ebinder';
 import { colors } from '../../lib/theme';
 import { Btn, Card, Field, fmtDay, fmtTime, initials, Muted, s, Screen, Tag } from '../../lib/ui';
@@ -45,7 +46,7 @@ export default function DocumentDetail() {
             </View>
           ) : <Pressable onPress={() => { setNewTitle(d.title); setRenaming(true); }} accessibilityRole="button"><Text style={{ color: colors.primary, fontWeight: '700' }}>Rename document</Text></Pressable>}
           {d.body ? <Text style={{ color: colors.ink, lineHeight: 22 }}>{renderBody(d.body, '________', '________')}</Text> : null}
-          {d.pdfPath ? <Btn label="Open attached PDF" tone="ghost" onPress={async () => Linking.openURL(await pdfUrl(d.pdfPath!))} /> : null}
+          {d.pdfPath ? <Btn label="Open attached PDF" tone="ghost" onPress={async () => openFile(d.fileName || d.title, await pdfUrl(d.pdfPath!))} /> : null}
           {d.acks.map((a, i) => <Text key={i} style={{ color: colors.inkSoft }}>☐ {a}</Text>)}
         </Card>
         <View style={{ flexGrow: 1, flexBasis: 300, minWidth: 260, gap: 12 }}>

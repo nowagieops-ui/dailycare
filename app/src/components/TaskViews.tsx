@@ -8,6 +8,7 @@ import {
   attachmentUrl, createTask, decideExtension, dueOf, isOverdue, monthlyScores, requestExtension, signOff, STATUS_TEXT, submitTask, useAdminTasks, wasLate, type AdminTask, type Pick,
 } from '../lib/adminTasks';
 import { colors } from '../lib/theme';
+import { openFile } from '../lib/viewer';
 import { Btn, Card, Chips, Field, fmtDay, fmtTime, Muted, s, Tag } from '../lib/ui';
 
 const when = (ms: number) => `${fmtDay(ms)} ${fmtTime(ms)}`;
@@ -52,7 +53,7 @@ function TaskCard({ t }: { t: AdminTask }) {
           <Text style={{ fontWeight: '600', color: colors.ink }}>Response{t.responseAt ? ` · ${when(t.responseAt)}${wasLate(t) ? ' · late' : ''}` : ''}</Text>
           <Text style={{ color: colors.ink }}>{t.response}</Text>
           {(t.attachments ?? []).map((a) => (
-            <Pressable key={a.path} onPress={async () => Linking.openURL(await attachmentUrl(a.path))} accessibilityRole="link">
+            <Pressable key={a.path} onPress={async () => openFile(a.name, await attachmentUrl(a.path))} accessibilityRole="link">
               <Text style={{ color: colors.primary, fontWeight: '700' }}>📎 {a.name}</Text>
             </Pressable>
           ))}

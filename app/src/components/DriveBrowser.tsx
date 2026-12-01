@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useStaff, useClients } from '../lib/admin-data';
 import { useAuth } from '../lib/auth';
 import { auth } from '../lib/firebase';
+import { openFile } from '../lib/viewer';
 import { audit } from '../lib/audit';
 import { clientFolderId, createFolder, deleteItem, fileUrl, myKeys, importTree, renameItem, saveShares, syncClientFolders, zipEntries, uploadFile, useAllFolders, useFolder } from '../lib/drive';
 import { useFolderTemplate } from '../lib/ebinder';
@@ -227,9 +228,7 @@ export function DriveBrowser({ mode, uid, role, name = '', startFolderId }: Prop
   async function open(item: DriveItem) {
     if (item.type === 'folder') { setFind(''); return setTrail((t) => [...t, item]); }
     try {
-      const url = await fileUrl(item);
-      if (web) window.open(url, '_blank', 'noopener');
-      else await Linking.openURL(url);
+      await openFile(item.name, await fileUrl(item));
     } catch { setMsg('Could not open that file.'); }
   }
 

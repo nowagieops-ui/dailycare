@@ -1,5 +1,6 @@
 import { Redirect, Slot, useSegments } from 'expo-router';
 import { ActivityIndicator, View } from 'react-native';
+import { FileViewerHost } from '../components/FileViewer';
 import { AuthProvider, useAuth } from '../lib/auth';
 import { isAdmin } from '../lib/types';
 import '../lib/geofence'; // registers the background geofence task at startup
@@ -27,7 +28,10 @@ function Guard() {
 export default function Root() {
   return (
     <AuthProvider>
-      <Guard />
+      <View style={{ flex: 1 }}>
+        <Guard />
+        <FileViewerHost />
+      </View>
     </AuthProvider>
   );
 }

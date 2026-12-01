@@ -5,6 +5,7 @@ import { doc, onSnapshot } from 'firebase/firestore';
 import { useAuth } from '../../lib/auth';
 import { logEvent, pdfUrl, renderBody, signDocument, useSignedIds, type EDoc } from '../../lib/ebinder';
 import { db } from '../../lib/firebase';
+import { openFile } from '../../lib/viewer';
 import { StaffScreen } from '../../lib/staff-ui';
 import { colors } from '../../lib/theme';
 import { Btn, Card, Eyebrow, Field, Muted, s } from '../../lib/ui';
@@ -38,7 +39,7 @@ export default function DocumentScreen() {
       <Muted>{agency}</Muted>
       <Text style={s.h1}>{d.title}</Text>
       {d.body ? <Text style={{ color: colors.ink, lineHeight: 22 }}>{renderBody(d.body, name, today)}</Text> : null}
-      {d.pdfPath ? <Btn label="Open PDF" tone="ghost" onPress={async () => Linking.openURL(await pdfUrl(d.pdfPath!))} /> : null}
+      {d.pdfPath ? <Btn label="Open PDF" tone="ghost" onPress={async () => openFile(d.fileName || d.title, await pdfUrl(d.pdfPath!))} /> : null}
     </Card>
   );
 
